@@ -141,7 +141,8 @@ class SpineImageMatcher:
         sheet.save(buffer, "PNG")
         self.store.write_bytes("reports/spine-image-match.png", buffer.getvalue())
 
-    def run(self, atlas_signature: str, select: str | None = None) -> dict:
+    def run(self, atlas_signature: str, select: str | None = None,
+            archive: str | None = None) -> dict:
         if not re.fullmatch(r"[0-9A-Fa-f]{8}", atlas_signature):
             raise ValueError(f"Invalid atlas signature: {atlas_signature}")
         if not self.extract_root.is_dir():
@@ -153,6 +154,7 @@ class SpineImageMatcher:
         atlases = [
             record for record in records
             if record.get("signature") == atlas_signature
+            and (archive is None or record.get("archive") == archive)
             and record.get("kind") == "atlas" and record.get("status") == "success"
         ]
         if not atlases:

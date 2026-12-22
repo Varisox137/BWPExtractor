@@ -19,8 +19,9 @@ def make_batch_root(tmp_path):
     return root
 
 
-def add_atlas(root, signature, rotated=False, page_size=(8, 8), atlas_size=(4, 5)):
-    path = root / "raw/sample.npk"
+def add_atlas(root, signature, rotated=False, page_size=(8, 8), atlas_size=(4, 5),
+              archive="sample.npk", pair=True):
+    path = root / "raw" / archive
     path.mkdir(parents=True, exist_ok=True)
     (path / f"{signature}.atlas").write_text(
         f"\n17709.png\nsize: {page_size[0]},{page_size[1]}\n"
@@ -32,11 +33,12 @@ def add_atlas(root, signature, rotated=False, page_size=(8, 8), atlas_size=(4, 5
     )
     with (root / "manifest/entries.jsonl").open("a", encoding="utf-8") as stream:
         stream.write(json.dumps({
-            "archive": "sample.npk", "signature": signature, "status": "success",
-            "kind": "atlas", "raw_path": f"raw/sample.npk/{signature}.atlas",
+            "archive": archive, "signature": signature, "status": "success",
+            "kind": "atlas", "raw_path": f"raw/{archive}/{signature}.atlas",
             "converted_path": None,
         }) + "\n")
-    add_pair(root, signature, "unique")
+    if pair:
+        add_pair(root, signature, "unique", archive=archive)
 
 
 def add_pair(root, signature, status, archive="sample.npk"):
@@ -49,8 +51,8 @@ def add_pair(root, signature, status, archive="sample.npk"):
     report_path.write_text(json.dumps(report), encoding="utf-8")
 
 
-def add_png(root, signature, size, bbox):
-    path = root / "converted/sample.npk" / f"{signature}.png"
+def add_png(root, signature, size, bbox, archive="sample.npk"):
+    path = root / "converted" / archive / f"{signature}.png"
     path.parent.mkdir(parents=True, exist_ok=True)
     image = Image.new("RGBA", size, (0, 0, 0, 0))
     ImageDraw.Draw(image).rectangle(
@@ -59,7 +61,7 @@ def add_png(root, signature, size, bbox):
     image.save(path)
     with (root / "manifest/entries.jsonl").open("a", encoding="utf-8") as stream:
         stream.write(json.dumps({
-            "archive": "sample.npk", "signature": signature, "status": "success",
+            "archive": archive, "signature": signature, "status": "success",
             "kind": "png", "raw_path": None,
             "converted_path": path.relative_to(root).as_posix(),
         }) + "\n")
@@ -133,3 +135,107 @@ def test_multiple_archives_are_rejected(tmp_path: Path):
     with pytest.raises(ValueError, match="one archive"):
         SpineMatchBatch(root, tmp_path / "out").run()
     assert not (tmp_path / "out/reports/summary.json").exists()
+
+
+def test_atlas_from_other_archive_is_not_used(tmp_path: Path):
+    root = make_batch_root(tmp_path)
+    add_pair(root, "aaaaaaaa", status="unique")
+    add_atlas(root, "aaaaaaaa", archive="other.npk", pair=False)
+
+    result = SpineMatchBatch(root, tmp_path / "out").run()
+
+    assert result["counts"]["error"] == 1
+    assert result["counts"]["exact"] == 0
+    assert result["pairs"][0]["error"].endswith("Atlas record not found")
+    assert not (tmp_path / "out/manifest/names.json").exists()
+
+
+def test_duplicate_atlas_in_one_archive_is_item_error(tmp_path: Path):
+    root = make_batch_root(tmp_path)
+    add_atlas(root, "aaaaaaaa")
+    add_atlas(root, "aaaaaaaa", pair=False)
+
+    result = SpineMatchBatch(root, tmp_path / "out").run()
+
+    assert result["counts"]["error"] == 1
+    assert (tmp_path / "out/reports/summary.json").is_file()
+
+
+def test_invalid_signature_cannot_escape_output_root(tmp_path: Path):
+    root = make_batch_root(tmp_path)
+    add_pair(root, "../outside", status="unique")
+    add_atlas(root, "../outside", pair=False)
+
+    result = SpineMatchBatch(root, tmp_path / "out").run()
+
+    assert result["counts"]["error"] == 1
+    assert not (tmp_path / "outside").exists()
+    assert (tmp_path / "out/reports/summary.json").is_file()
+
+
+def test_non_exact_status_removes_stale_single_atlas_outputs(tmp_path: Path):
+    root = make_batch_root(tmp_path)
+    add_atlas(root, "dddddddd", rotated=True)
+    output = tmp_path / "out"
+    store = OutputStore(output / "dddddddd")
+    store.write_json("reports/spine-image-match.json", {"status": "exact"})
+    store.write_bytes("reports/spine-image-match.png", b"old")
+    store.write_json("manifest/names.json", {"old": "old.png"})
+
+    result = SpineMatchBatch(root, output).run()
+
+    assert result["counts"]["unsupported"] == 1
+    assert not (output / "dddddddd/reports/spine-image-match.json").exists()
+    assert not (output / "dddddddd/reports/spine-image-match.png").exists()
+    assert not (output / "dddddddd/manifest/names.json").exists()
+
+
+def test_missing_pair_field_does_not_stop_later_exact_match(tmp_path: Path):
+    root = make_batch_root(tmp_path)
+    report_path = root / "reports/run.json"
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    report["spine_recovery"]["pairs"].append({"archive": "sample.npk", "status": "unique"})
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    add_atlas(root, "aaaaaaaa")
+    add_png(root, "11111111", size=(8, 8), bbox=(2, 2, 6, 7))
+
+    result = SpineMatchBatch(root, tmp_path / "out").run()
+
+    assert result["counts"]["error"] == 1
+    assert result["counts"]["exact"] == 1
+    assert (tmp_path / "out/reports/summary.json").is_file()
+
+
+def test_corrupt_png_does_not_stop_later_exact_match(tmp_path: Path):
+    root = make_batch_root(tmp_path)
+    add_atlas(root, "bbbbbbbb", page_size=(16, 16))
+    bad = root / "converted/sample.npk/bad.png"
+    bad.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGBA", (16, 16), (255, 0, 0, 255)).save(bad)
+    bad.write_bytes(bad.read_bytes()[:64])
+    with (root / "manifest/entries.jsonl").open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps({
+            "archive": "sample.npk", "signature": "badbad00", "status": "success",
+            "kind": "png", "raw_path": None,
+            "converted_path": "converted/sample.npk/bad.png",
+        }) + "\n")
+    add_atlas(root, "aaaaaaaa")
+    add_png(root, "11111111", size=(8, 8), bbox=(2, 2, 6, 7))
+
+    result = SpineMatchBatch(root, tmp_path / "out").run()
+
+    assert result["counts"]["error"] == 1
+    assert result["counts"]["exact"] == 1
+    assert (tmp_path / "out/reports/summary.json").is_file()
+
+
+def test_non_object_json_structures_are_rejected(tmp_path: Path):
+    root = make_batch_root(tmp_path)
+    (root / "manifest/entries.jsonl").write_text("[]\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        SpineMatchBatch(root, tmp_path / "out").run()
+
+    root = make_batch_root(tmp_path / "other")
+    (root / "reports/run.json").write_text('{"spine_recovery": []}', encoding="utf-8")
+    with pytest.raises(ValueError):
+        SpineMatchBatch(root, tmp_path / "other-out").run()

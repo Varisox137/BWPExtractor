@@ -1,6 +1,7 @@
 from collections import Counter
 import json
 from pathlib import Path
+import re
 
 from bwp_extractor.output import OutputStore
 from bwp_extractor.spine_match import SpineImageMatcher, parse_atlas_geometry
@@ -19,27 +20,49 @@ class SpineMatchBatch:
             raise ValueError(f"Invalid extract resource: {relative}")
         return target
 
+    def _clear_atlas_outputs(self, signature: str) -> None:
+        for relative in (
+            "reports/spine-image-match.json",
+            "reports/spine-image-match.png",
+            "manifest/names.json",
+        ):
+            path = self.output / signature / relative
+            if path.is_file():
+                path.unlink()
+
     def run(self) -> dict:
         manifest = self.extract_root / "manifest/entries.jsonl"
         report_path = self.extract_root / "reports/run.json"
         if not manifest.is_file() or not report_path.is_file():
             raise ValueError("Extract manifest or run.json not found")
-        records = [json.loads(line) for line in manifest.read_text(encoding="utf-8").splitlines()]
+        records = []
+        for line in manifest.read_text(encoding="utf-8").splitlines():
+            record = json.loads(line)
+            if not isinstance(record, dict):
+                raise ValueError("Invalid entry record")
+            records.append(record)
         report = json.loads(report_path.read_text(encoding="utf-8"))
-        pairs = report.get("spine_recovery", {}).get("pairs")
+        if not isinstance(report, dict):
+            raise ValueError("Invalid run report")
+        recovery = report.get("spine_recovery")
+        if not isinstance(recovery, dict):
+            raise ValueError("Invalid Spine recovery report")
+        pairs = recovery.get("pairs")
         if not isinstance(pairs, list) or not pairs:
             raise ValueError("No Spine pairs found")
+        if any(not isinstance(pair, dict) for pair in pairs):
+            raise ValueError("Invalid Spine pair")
         archives = {pair.get("archive") for pair in pairs}
         if len(archives) != 1:
             raise ValueError("Batch input must contain exactly one archive")
         archive = next(iter(archives))
+        if not isinstance(archive, str) or not archive:
+            raise ValueError("Batch input must contain exactly one archive")
         atlas_records = {}
         for record in records:
-            if record.get("kind") == "atlas" and record.get("status") == "success":
-                signature = record.get("signature")
-                if signature in atlas_records:
-                    raise ValueError(f"Duplicate atlas signature: {signature}")
-                atlas_records[signature] = record
+            if (record.get("archive") == archive and record.get("kind") == "atlas"
+                    and record.get("status") == "success"):
+                atlas_records.setdefault(record.get("signature"), []).append(record)
 
         counts = Counter({
             "exact": 0, "needs_review": 0, "unmatched": 0,
@@ -48,31 +71,44 @@ class SpineMatchBatch:
         results = []
         mapping = {}
         for pair in pairs:
-            signature = pair["atlas"]
+            signature = None
             status = None
             selected = None
             error = None
-            if pair.get("status") != "unique":
-                status, error = "skipped", pair.get("status")
-            else:
-                record = atlas_records.get(signature)
-                if record is None:
-                    status, error = "error", "Atlas record not found"
+            try:
+                signature = pair["atlas"]
+                if not isinstance(signature, str) or not re.fullmatch(r"[0-9A-Fa-f]{8}", signature):
+                    raise ValueError("Invalid atlas signature")
+                if pair.get("status") != "unique":
+                    status, error = "skipped", pair.get("status")
                 else:
+                    matches = atlas_records.get(signature, [])
+                    if not matches:
+                        raise ValueError("Atlas record not found")
+                    if len(matches) != 1:
+                        raise ValueError("Duplicate atlas record")
                     try:
-                        parse_atlas_geometry(self._input_path(record["raw_path"]).read_bytes())
+                        parse_atlas_geometry(
+                            self._input_path(matches[0]["raw_path"]).read_bytes()
+                        )
+                    except ValueError as exc:
+                        if str(exc) == "Unsupported atlas geometry":
+                            status = "unsupported"
+                        else:
+                            raise
+                    else:
                         result = SpineImageMatcher(
                             self.extract_root, self.output / signature,
-                        ).run(signature)
+                        ).run(signature, archive=archive)
                         status = result["status"]
                         selected = result["selected"]
                         if status == "exact":
                             mapping[selected] = result["page"]
-                    except (OSError, ValueError) as exc:
-                        if str(exc) == "Unsupported atlas geometry":
-                            status = "unsupported"
-                        else:
-                            status, error = "error", str(exc)
+            except Exception as exc:
+                status, error = "error", f"{type(exc).__name__}: {exc}"
+            if status in {"unsupported", "skipped"} and isinstance(signature, str) \
+                    and re.fullmatch(r"[0-9A-Fa-f]{8}", signature):
+                self._clear_atlas_outputs(signature)
             counts[status] += 1
             results.append({
                 "atlas": signature,
