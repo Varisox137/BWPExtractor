@@ -83,6 +83,16 @@ uv run bwp-extractor spine-match-batch output/animation-spine-hero1_20261222_041
 
 每个 atlas 在独立子目录生成报告，`reports/summary.json` 汇总 `exact / needs_review / unmatched / unsupported / skipped / error`。`eligible = exact + needs_review + unmatched`，`exact_rate = exact / eligible`，因此 skipped 和几何 unsupported 不会进入命中率分母。合并 `manifest/names.json` 只包含 exact 项；批量存在 error 时保留旧合并映射，无错误且无 exact 时才移除它。单项 error 不中断后续 atlas，但使命令返回 1。批量结果仍是候选与映射，不是完整动画；完整动画仍需 extract 和 SpineViewer 验证。
 
+`verify_spine_batch.py` 对批量 exact 做自动验收：
+
+```bash
+uv run python scripts/verify_spine_batch.py output/spine-batch-hero1 \
+  --npk E:/yysbwp_data/com.netease.yysbwp/files/netease/g97/Documents/res/spine_hero1.npk \
+  --output output/spine-verify-hero1
+```
+
+脚本先执行不带合并 names 的 extract，再按 atlas 的报告和 `recovered_label()` 独立组包，检查 complete 后调用 SpineViewer 查询并导出首帧。每项输出 `frames/<atlas>.png`、`reports/verify.json` 和 `reports/contact-sheet.png`，并标记共享 exact 与高频第一候选。`exported` 只表示结构和导出成功，不等于内容正确；人工查看联系表后才能更新 `visual_status`。默认拒绝覆盖已有输出，`--reuse` 可复用，导出使用独立临时文件避免旧帧误判。若 extract 仅因已知 `a02fb7d2` corrupt 返回 1，会继续验收并记录 warning；其他错误不豁免。
+
 ## 输出
 
 ```text
@@ -121,6 +131,8 @@ uv run bwp-extractor spine-match-batch output/animation-spine-hero1_20261222_041
 小规模贴图实验中，`17709` 的首选候选 `d41f1db8` 得分 5，次优为 34。人工确认后生成的资源组包含 atlas、skel 和 PNG，动画清单为 `complete`；SpineViewer 查询到 `born` 动画（1.1 秒），实际 PNG 导出和贴图检查通过。这证明一个完整 Spine 样本已恢复，但不代表其他近似候选可以自动接受。
 
 单区域批量复扫共覆盖 319 个 eligible atlas：hero1 为 41（exact 2）、hero2 为 93（exact 5）、hero3 为 67（exact 19）、spine 为 100（exact 22）、scenerio 为 18（exact 3）。合计 exact 51，整体 exact_rate 约 15.99%，五包 error 均为 0；对应耗时约为 100、222、209、339、201 秒。exact 只表示唯一精确几何匹配，不等于完整可播放动画，仍需 extract 和 SpineViewer 验证。
+
+自动验收已对全部 51 个 exact 完成 extract、独立消歧组包、SpineViewer 查询和首帧导出，五包 `error` 均为 0，动画清单 ID 唯一且来源三元组匹配。`18909` 已由用户手动播放确认；其余 exported 项默认仍为 `needs_visual_review`，不把自动导出数量当作人工验证通过数量。hero3 的已知 `a02fb7d2` corrupt 已单独记录 warning，其他错误不豁免。
 
 其他真实包没有可用的可靠名称映射，相关条目均保持 `unresolved`。用户已接受未知编码与语义分组限制作为当前交付边界；后续取得可靠映射时可再增强名称解析和分组。
 

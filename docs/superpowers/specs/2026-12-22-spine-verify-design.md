@@ -32,11 +32,11 @@ uv run python scripts/verify_spine_batch.py BATCH_OUTPUT \
 ## 执行流程
 
 1. 读取批量 summary，校验单 archive 和 exact 列表。
-2. 调用 `uv run bwp-extractor extract NPK --output VERIFY_OUTPUT --names BATCH_OUTPUT/manifest/names.json`；失败时记录包级错误，不进入后续单项。
-3. 对每个 exact：
-   - 在 `manifest/animations.jsonl` 找到对应 id，要求 `status == "complete"`、missing 为空且 files 全部位于验收目录并实际存在。
+2. 调用 `uv run bwp-extractor extract NPK --output VERIFY_OUTPUT`（不带合并 names.json），在验收输出中生成 raw/converted；失败时记录包级错误，不进入后续单项。若退出码 1 仅由已知 `a02fb7d2` corrupt 导致且无 archive/patch issue，允许继续并写 warning；其他失败仍按包级错误处理。
+3. 对每个 exact，按该 atlas 的报告从验收输出读取 raw atlas、raw skeleton 和对应 converted PNG，独立组包并生成 animations.jsonl。标签使用 `recovered_label()`，因此共享签名和同页名不会覆盖；动画 source 保留 archive/atlas/skeleton 三元组。
+   - 结构检查要求 `status == "complete"`、missing 为空且 files 全部位于验收目录并实际存在。
    - 执行 `SpineViewerCLI query SKEL --animation`，要求返回 0 且动画列表非空。优先选择 `born`，否则选择列表第一项。
-   - 执行 `SpineViewerCLI export SKEL --atlas ATLAS -f Png -o FRAME -a ANIMATION --time 0 --no-progress`，要求返回 0 且 PNG 存在、尺寸非零、alpha 非全透明。
+   - 执行 `SpineViewerCLI export SKEL --atlas ATLAS -f Png -o FRAME -a ANIMATION --time 0 --no-progress`，要求返回 0 且 PNG 存在、尺寸非零、alpha 非全透明。每项使用独立临时文件，旧帧不得冒充新导出。
 4. 生成 `reports/verify.json` 和 `reports/contact-sheet.png`。
 
 任何单项异常记录 `status`、错误类型和消息后继续。包级 extract 失败也写报告并返回 1。
