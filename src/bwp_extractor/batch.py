@@ -150,13 +150,13 @@ def main(argv=None) -> int:
     media_counts = Counter(record.status for record in media_records)
     summary = {
         "total": len(results),
-        "succeeded": sum(item["returncode"] == 0 for item in results),
-        "failed": sum(item["returncode"] != 0 for item in results),
+        "succeeded": sum(item["returncode"] == 0 and not item["error"] for item in results),
+        "failed": sum(item["returncode"] != 0 or bool(item["error"]) for item in results),
         "archives": results,
         "media": {"output": media_output.name, "status": dict(media_counts)},
     }
     store.write_json("batch-summary.json", summary)
-    failed = any(item["returncode"] != 0 for item in results)
+    failed = any(item["returncode"] != 0 or bool(item["error"]) for item in results)
     failed = failed or any(record.status != "complete" for record in media_records)
     return 1 if failed else 0
 

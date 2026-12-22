@@ -235,3 +235,29 @@ def test_malformed_cache_identity_preserves_old_output(tmp_path: Path):
     assert not same_extracted_content(old, new)
     assert cleanup_duplicates(tmp_path, new, "Documents_res_spine") == []
     assert old.exists()
+
+
+def test_postprocess_error_is_failure_even_when_extract_returns_zero(tmp_path: Path, monkeypatch):
+    source = tmp_path / "source"
+    (source / "Documents/res").mkdir(parents=True)
+    (source / "Documents/res/spine.npk").write_bytes(b"spine")
+
+    class FakeMediaPipeline:
+        def __init__(self, output, ffmpeg):
+            pass
+
+        def run(self, source_root):
+            return []
+
+    monkeypatch.setattr("bwp_extractor.batch.subprocess.run",
+                        lambda command: SimpleNamespace(returncode=0))
+    monkeypatch.setattr("bwp_extractor.batch.MediaPipeline", FakeMediaPipeline)
+    output = tmp_path / "out"
+
+    assert main([str(source), "--output", str(output)]) == 1
+
+    summary = json.loads((output / "batch-summary.json").read_text(encoding="utf-8"))
+    assert summary["succeeded"] == 0
+    assert summary["failed"] == 1
+    assert summary["archives"][0]["returncode"] == 0
+    assert summary["archives"][0]["error"]
