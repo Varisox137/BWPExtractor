@@ -59,6 +59,7 @@ def test_unique_exact_geometry_is_auto_selected(tmp_path: Path):
         "aaaaaaaa": "17709.png",
     }
     assert len(result["candidates"]) == 2
+    assert result["candidates"][0]["directory"] == "sample.npk"
 
 
 def test_near_and_duplicate_exact_matches_require_review(tmp_path: Path):
@@ -76,6 +77,20 @@ def test_near_and_duplicate_exact_matches_require_review(tmp_path: Path):
     assert result["candidates"][-1]["score"] == 1
     with Image.open(tmp_path / "out/reports/spine-image-match.png") as image:
         image.verify()
+
+
+def test_contact_sheet_labels_include_parent_directory(tmp_path: Path, monkeypatch):
+    root = make_extract(tmp_path)
+    make_png(root, "cccccccc", size=(8, 8), bbox=(2, 2, 6, 6))
+    labels = []
+    monkeypatch.setattr(
+        ImageDraw.ImageDraw, "text",
+        lambda self, xy, text, **kwargs: labels.append(text),
+    )
+
+    SpineImageMatcher(root, tmp_path / "out").run("001bc587")
+
+    assert "sample.npk/cccccccc" in labels
 
 
 def test_unmatched_and_other_archive_images_do_not_match(tmp_path: Path):

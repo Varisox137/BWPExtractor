@@ -33,6 +33,7 @@ class ImageCandidate:
     def to_dict(self) -> dict:
         return {
             "signature": self.signature,
+            "directory": self.path.parent.name,
             "bbox": self.bbox,
             "score": self.score,
             "position_error": self.position_error,
@@ -133,7 +134,7 @@ class SpineImageMatcher:
                 image = source.convert("RGBA")
                 image.thumbnail((200, 200))
                 sheet.paste(image, (x + (cell_width - image.width) // 2, y + 4), image)
-            draw.text((x + 8, y + 208), candidate.signature, fill="black")
+            draw.text((x + 8, y + 208), f"{candidate.path.parent.name}/{candidate.signature}", fill="black")
             draw.text((x + 8, y + 224), f"score={candidate.score}", fill="black")
         buffer = io.BytesIO()
         sheet.save(buffer, "PNG")

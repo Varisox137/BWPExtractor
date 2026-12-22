@@ -72,7 +72,7 @@ uv run bwp-extractor spine-match output/animation-spine-hero1_20261222_041656 \
   --atlas 001bc587 --output output/spine-match --select d41f1db8
 ```
 
-第一版仅支持单页面、单区域、未旋转、`size == orig` 且 offset 为零的 atlas。只有唯一 alpha bbox 与 atlas `xy/size` 完全相等的候选才自动生成 `manifest/names.json`；近似匹配仅生成 `reports/spine-image-match.json` 和前 12 项缩略图 `reports/spine-image-match.png`。`--select` 表示人工确认，不改变算法证据；随后将该 names.json 传给 `extract --names` 并检查动画清单，必要时用 SpineViewer 验证实际渲染。
+第一版仅支持单页面、单区域、未旋转、`size == orig` 且 offset 为零的 atlas。只有唯一 alpha bbox 与 atlas `xy/size` 完全相等的候选才自动生成 `manifest/names.json`；近似匹配仅生成 `reports/spine-image-match.json` 和前 12 项缩略图 `reports/spine-image-match.png`。JSON 与缩略图中的候选均显示父目录和签名，例如 `spine_hero1.npk/d41f1db8`，便于区分 hero1/2/3 的贴图来源。`--select` 表示人工确认，不改变算法证据；随后将该 names.json 传给 `extract --names` 并检查动画清单，必要时用 SpineViewer 验证实际渲染。
 
 ## 输出
 
