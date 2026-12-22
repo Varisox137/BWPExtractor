@@ -7,7 +7,7 @@ import re
 from PIL import Image, ImageDraw
 
 from bwp_extractor.output import OutputStore
-from bwp_extractor.spine import parse_atlas, parse_atlas_pages
+from bwp_extractor.spine import parse_atlas, safe_atlas_page
 
 
 @dataclass(frozen=True)
@@ -46,19 +46,26 @@ def _pair(value: str) -> tuple[int, int]:
 
 
 def parse_atlas_geometry(data: bytes) -> AtlasGeometry:
-    pages = parse_atlas_pages(data)
+    text = data.decode("utf-8")
+    lines = text.splitlines()
+    pages = [
+        line for index, line in enumerate(lines[:-1])
+        if re.fullmatch(r"[^\r\n:]+\.(?:png|jpg|jpeg)", line)
+        and lines[index + 1].startswith("size:")
+    ]
     regions = parse_atlas(data).regions
     if len(pages) != 1 or len(regions) != 1:
         raise ValueError("Unsupported atlas geometry")
-    text = data.decode("utf-8")
     page_sizes = re.findall(r"(?m)^size:\s*(\d+\s*,\s*\d+)\s*$", text)
     if len(page_sizes) != 1:
         raise ValueError("Unsupported atlas geometry")
-    lines = text.splitlines()
-    try:
-        region_index = lines.index(regions[0])
-    except ValueError as exc:
-        raise ValueError("Unsupported atlas geometry") from exc
+    region_index = next((
+        index for index, line in enumerate(lines[:-1])
+        if line == regions[0]
+        and lines[index + 1].lstrip().startswith(("rotate:", "bounds:"))
+    ), None)
+    if region_index is None:
+        raise ValueError("Unsupported atlas geometry")
     attributes = {}
     for line in lines[region_index + 1:]:
         if line and not line[0].isspace():
@@ -68,7 +75,7 @@ def parse_atlas_geometry(data: bytes) -> AtlasGeometry:
         key, value = line.strip().split(":", 1)
         attributes[key] = value.strip()
     try:
-        rotate = attributes["rotate"] == "true"
+        rotate = attributes["rotate"] != "false"
         xy = _pair(attributes["xy"])
         size = _pair(attributes["size"])
         orig = _pair(attributes["orig"])
@@ -78,7 +85,8 @@ def parse_atlas_geometry(data: bytes) -> AtlasGeometry:
         raise ValueError("Unsupported atlas geometry") from exc
     if rotate or size != orig or offset != (0, 0):
         raise ValueError("Unsupported atlas geometry")
-    return AtlasGeometry(pages[0], page_size, xy, size, orig, offset, rotate)
+    page = str(safe_atlas_page(pages[0]))
+    return AtlasGeometry(page, page_size, xy, size, orig, offset, rotate)
 
 
 class SpineImageMatcher:
@@ -186,6 +194,9 @@ class SpineImageMatcher:
         }
         self.store.write_json("reports/spine-image-match.json", result)
         self._write_contact_sheet(candidates)
+        names_path = self.store.path("manifest/names.json")
         if selected is not None:
             self.store.write_json("manifest/names.json", {selected: geometry.page})
+        elif names_path.exists():
+            names_path.unlink()
         return result

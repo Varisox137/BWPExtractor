@@ -51,7 +51,9 @@ uv run python scripts/extract_all.py E:/yysbwp_data/com.netease.yysbwp/files/net
   --output output/full --cleanup-duplicates
 ```
 
-所有 NPK 和媒体的 `animation-*` 输出目录都带 `_YYYYMMDD_HHMMSS` 开始时刻；其他 NPK 使用来源相对路径下划线连接并追加同一时刻。没有 `converted/` 的目录改为点开头。`batch-summary.json` 记录来源、最终目录、退出状态、开始时刻和已删除副本。`--cleanup-duplicates` 只在新提取已有有效报告、旧新来源 SHA-256 相同且 `raw/`、`converted/` 文件集合相同才删除旧目录；缺清单、包级错误或文件不一致都会保留。
+所有 NPK 和媒体的 `animation-*` 输出目录都带 `_YYYYMMDD_HHMMSS` 开始时刻；其他 NPK 使用来源相对路径下划线连接并追加同一时刻。没有 `converted/` 的目录改为点开头。`batch-summary.json` 记录来源、最终目录、退出状态、开始时刻、已删除副本及清理错误。`--cleanup-duplicates` 只在新提取已有有效报告、旧新来源 SHA-256 相同且 `raw/`、`converted/` 文件集合相同才删除旧目录；缺清单、包级错误、文件不一致或删除失败都会保留旧目录并继续后续任务。
+
+本轮已在主输出中删除五组核实重复的旧路径+时间目录（spine、spine_hero1/2/3、scenerio），来源 SHA-256 与文件集合均与新 animation 输出一致；其他旧目录未动，也未重复执行完整 52 包工作流。
 
 可用 `--names names.json` 提供名称映射。文件为 JSON 对象，键是 8 位十六进制条目签名，值是相对资源路径，例如：
 

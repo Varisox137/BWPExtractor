@@ -326,6 +326,8 @@ git push
 
 - `17709`：`d41f1db8` 得分 5、次优 34；人工选择后动画清单为 complete。SpineViewer 查询到 `born`（1.1 秒），PNG 导出成功且贴图检查通过。
 - 批处理：30 项脚本/CLI 相关测试通过；入口 `uv run python scripts/extract_all.py --help` 正常。
-- 全量：180 passed。
+- 全量：189 passed；审查修复聚焦测试 25 passed。
 - 五组旧的路径+时间副本已在来源 SHA-256 和 raw/converted 文件集合完全匹配后删除，其他旧目录未动。
 - 现有 animation 输出已按各自创建时刻改为 `animation-*_YYYYMMDD_HHMMSS`；对应记录位于本地 `output/animation-renames.json`，不进入 Git。
+
+- 审查修复：严格拒绝非 `rotate: false`；页面头与 `.png` 区域名分离；校验页面路径；未选择时清除旧映射；批处理异常和删除失败隔离并写入汇总；畸形缓存身份失败关闭。

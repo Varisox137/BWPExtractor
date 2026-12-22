@@ -154,3 +154,84 @@ def test_batch_cleanup_is_opt_in(tmp_path: Path, monkeypatch):
 
     assert main([str(source), "--output", str(output)]) == 0
     assert old.exists()
+
+
+def test_batch_continues_when_failed_archive_has_no_output(tmp_path: Path, monkeypatch):
+    source = tmp_path / "source"
+    (source / "Documents/res").mkdir(parents=True)
+    (source / "Documents/res/spine.npk").write_bytes(b"spine")
+    (source / "res").mkdir()
+    (source / "res/common.npk").write_bytes(b"common")
+    calls = []
+
+    def fake_extract(command):
+        calls.append(command[4])
+        if "spine.npk" in command[4]:
+            return SimpleNamespace(returncode=1)
+        target = Path(command[command.index("--output") + 1])
+        make_output(target.parent, target.name, "source-common", set())
+        (target / "converted").mkdir()
+        return SimpleNamespace(returncode=0)
+
+    class FakeMediaPipeline:
+        def __init__(self, output, ffmpeg):
+            pass
+
+        def run(self, source_root):
+            return []
+
+    monkeypatch.setattr("bwp_extractor.batch.subprocess.run", fake_extract)
+    monkeypatch.setattr("bwp_extractor.batch.MediaPipeline", FakeMediaPipeline)
+    output = tmp_path / "out"
+
+    assert main([str(source), "--output", str(output)]) == 1
+
+    assert len(calls) == 2
+    summary = json.loads((output / "batch-summary.json").read_text(encoding="utf-8"))
+    assert summary["failed"] == 1
+    assert summary["archives"][0]["error"]
+    assert summary["archives"][1]["returncode"] == 0
+
+
+def test_batch_cleanup_runs_after_extract_and_records_delete_errors(tmp_path: Path, monkeypatch):
+    source = tmp_path / "source"
+    (source / "Documents/res").mkdir(parents=True)
+    (source / "Documents/res/spine.npk").write_bytes(b"spine")
+    output = tmp_path / "out"
+    old = make_output(output, "Documents_res_spine_20261104_120000", "source-a", set())
+
+    def fake_extract(command):
+        target = Path(command[command.index("--output") + 1])
+        make_output(target.parent, target.name, "source-a", set())
+        return SimpleNamespace(returncode=0)
+
+    class FakeMediaPipeline:
+        def __init__(self, output, ffmpeg):
+            pass
+
+        def run(self, source_root):
+            return []
+
+    def fail_delete(path):
+        raise PermissionError("directory is locked")
+
+    monkeypatch.setattr("bwp_extractor.batch.subprocess.run", fake_extract)
+    monkeypatch.setattr("bwp_extractor.batch.MediaPipeline", FakeMediaPipeline)
+    monkeypatch.setattr("bwp_extractor.batch.shutil.rmtree", fail_delete)
+
+    assert main([str(source), "--output", str(output), "--cleanup-duplicates"]) == 0
+
+    assert old.exists()
+    summary = json.loads((output / "batch-summary.json").read_text(encoding="utf-8"))
+    assert summary["archives"][0]["cleanup_errors"] == [old.name]
+
+
+def test_malformed_cache_identity_preserves_old_output(tmp_path: Path):
+    old = make_output(tmp_path, "Documents_res_spine_20261104_120000", "source-a", {"raw/a"})
+    new = make_output(tmp_path, "animation-spine_20261222_120000", "source-a", {"raw/a"})
+    (new / "manifest/entries.jsonl").write_text(json.dumps({
+        "cache_identity": "[]",
+    }) + "\n", encoding="utf-8")
+    assert not same_extracted_content(old, new)
+    assert cleanup_duplicates(tmp_path, new, "Documents_res_spine") == []
+    assert old.exists()

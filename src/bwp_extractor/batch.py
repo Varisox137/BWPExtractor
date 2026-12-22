@@ -37,7 +37,10 @@ def _source_ids(root: Path) -> set[str]:
         record = json.loads(line)
         identity = record.get("cache_identity")
         if identity:
-            result.add(json.loads(identity)[0])
+            parsed = json.loads(identity)
+            if not isinstance(parsed, list) or not parsed or not isinstance(parsed[0], str) or not parsed[0]:
+                raise ValueError("Invalid cache identity")
+            result.add(parsed[0])
     return result
 
 
@@ -61,7 +64,8 @@ def same_extracted_content(old: Path, new: Path) -> bool:
         return False
 
 
-def cleanup_duplicates(output_root: Path, current: Path, base: str) -> list[str]:
+def cleanup_duplicates(output_root: Path, current: Path, base: str,
+                       errors: list[str] | None = None) -> list[str]:
     if not current.is_dir() or not (current / "reports/run.json").is_file():
         return []
     removed = []
@@ -76,7 +80,12 @@ def cleanup_duplicates(output_root: Path, current: Path, base: str) -> list[str]
         if not pattern.fullmatch(candidate.name):
             continue
         if same_extracted_content(candidate, current):
-            shutil.rmtree(candidate)
+            try:
+                shutil.rmtree(candidate)
+            except OSError:
+                if errors is not None:
+                    errors.append(candidate.name)
+                continue
             removed.append(candidate.name)
     return sorted(removed)
 
@@ -105,25 +114,35 @@ def main(argv=None) -> int:
         relative = archive.relative_to(source_root).as_posix()
         base = "_".join(PurePosixPath(relative).with_suffix("").parts)
         output = output_root / output_name(relative, started)
-        completed = subprocess.run([
-            "uv", "run", "bwp-extractor", "extract", str(archive),
-            "--output", str(output),
-        ])
-        if not (output / "converted").is_dir():
-            hidden = output.with_name(f".{output.name}")
-            if hidden.exists():
-                raise FileExistsError(f"Hidden output already exists: {hidden}")
-            output.rename(hidden)
-            output = hidden
+        completed = None
+        error = None
         removed = []
-        if args.cleanup_duplicates:
-            removed = cleanup_duplicates(output_root, output, base)
+        cleanup_errors = []
+        try:
+            completed = subprocess.run([
+                "uv", "run", "bwp-extractor", "extract", str(archive),
+                "--output", str(output),
+            ])
+            if not output.is_dir():
+                raise FileNotFoundError(f"Extraction output missing: {output}")
+            if not (output / "converted").is_dir():
+                hidden = output.with_name(f".{output.name}")
+                if hidden.exists():
+                    raise FileExistsError(f"Hidden output already exists: {hidden}")
+                output.rename(hidden)
+                output = hidden
+            if args.cleanup_duplicates:
+                removed = cleanup_duplicates(output_root, output, base, cleanup_errors)
+        except (OSError, ValueError) as exc:
+            error = str(exc)
         results.append({
             "source": relative,
             "output": output.name,
-            "returncode": completed.returncode,
+            "returncode": completed.returncode if completed is not None else 1,
             "started_at": started.isoformat(timespec="seconds"),
             "duplicates_removed": removed,
+            "cleanup_errors": cleanup_errors,
+            "error": error,
         })
     media_started = datetime.now().astimezone()
     media_output = output_root / f"animation-media_{media_started:%Y%m%d_%H%M%S}"

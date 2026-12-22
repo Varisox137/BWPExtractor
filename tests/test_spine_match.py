@@ -133,3 +133,50 @@ def test_unsupported_atlas_geometry_is_rejected(mutation: str):
 
     with pytest.raises(ValueError, match="Unsupported atlas geometry"):
         parse_atlas_geometry(data.encode())
+
+
+@pytest.mark.parametrize("value", ["90", "yes", "True"])
+def test_non_false_rotation_is_rejected(value: str):
+    data = (
+        "\n17709.png\nsize: 8,8\nformat: RGBA8888\nfilter: Linear,Linear\n"
+        f"repeat: none\n17709\n  rotate: {value}\n  xy: 2, 2\n"
+        "  size: 4, 5\n  orig: 4, 5\n  offset: 0, 0\n"
+    )
+    with pytest.raises(ValueError, match="Unsupported atlas geometry"):
+        parse_atlas_geometry(data.encode())
+
+
+def test_page_name_may_equal_region_name():
+    data = (
+        "\npage.png\nsize: 8,8\nformat: RGBA8888\nfilter: Linear,Linear\n"
+        "repeat: none\npage.png\n  rotate: false\n  xy: 2, 2\n"
+        "  size: 4, 5\n  orig: 4, 5\n  offset: 0, 0\n"
+    )
+    assert parse_atlas_geometry(data.encode()).page == "page.png"
+
+
+def test_unsafe_atlas_page_is_rejected():
+    data = (
+        "\n../outside.png\nsize: 8,8\nformat: RGBA8888\nfilter: Linear,Linear\n"
+        "repeat: none\npage\n  rotate: false\n  xy: 2, 2\n"
+        "  size: 4, 5\n  orig: 4, 5\n  offset: 0, 0\n"
+    )
+    with pytest.raises(ValueError, match="Unsafe atlas page"):
+        parse_atlas_geometry(data.encode())
+
+
+def test_unselected_analysis_removes_stale_mapping_but_error_preserves_it(tmp_path: Path):
+    root = make_extract(tmp_path)
+    make_png(root, "cccccccc", size=(8, 8), bbox=(2, 2, 6, 6))
+    output = tmp_path / "out"
+    matcher = SpineImageMatcher(root, output)
+    matcher.store.write_json("manifest/names.json", {"deadbeef": "old.png"})
+
+    result = matcher.run("001bc587")
+
+    assert result["status"] == "needs_review"
+    assert not (output / "manifest/names.json").exists()
+    matcher.store.write_json("manifest/names.json", {"deadbeef": "old.png"})
+    with pytest.raises(ValueError, match="Unknown candidate"):
+        matcher.run("001bc587", select="deadbeef")
+    assert (output / "manifest/names.json").is_file()
