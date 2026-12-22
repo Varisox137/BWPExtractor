@@ -79,7 +79,7 @@ uv run bwp-extractor media INPUT --output DIR [--ffmpeg PATH]
 - 没有任何候选：`unmatched`，不自动配对。
 - 一个 skeleton 被多个 atlas 唯一认领时，相关组全部降级为冲突，不做先到先得。
 
-资源标签优先取首个页面文件名 stem；重名时追加 atlas 签名。该标签只用于组织文件，不解释为卡牌 ID、式神 ID或原始 NPK 路径，`name_status` 不因此改为 `resolved`。
+资源标签优先取首个页面文件名 stem；重名时追加 atlas 签名。该标签只用于组织文件，不解释为卡牌 ID、式神 ID 或原始 NPK 路径，`name_status` 不因此改为 `resolved`。
 
 ### 5.4 贴图与完整性
 
@@ -96,7 +96,7 @@ uv run bwp-extractor media INPUT --output DIR [--ffmpeg PATH]
 两种流水线分别在自己的输出根目录写入 `manifest/animations.jsonl`，每行包含：
 
 - `schema_version`：当前为 1。
-- `id`：视频来源 stem 或 Spine 资源标签，不宣称等于 BWPro 卡牌 ID。
+- `id`：视频去掉编解码器标签后的 stem，或 Spine 资源标签；不宣称等于 BWPro 卡牌 ID。
 - `type`：`video` 或 `spine`。
 - `status`：`complete` 或 `incomplete`。
 - `files`：相对于当前输出根目录的成品文件路径。
