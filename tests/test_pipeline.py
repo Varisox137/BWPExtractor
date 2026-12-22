@@ -130,6 +130,104 @@ def test_spine_recovery_disambiguates_duplicate_labels(tmp_path: Path):
     assert (output / "curated/spine/page_00000003/page_00000003.atlas").is_file()
 
 
+def assert_animation_files_exist(output: Path) -> list[dict]:
+    animations = read_animations(output)
+    assert animations
+    for animation in animations:
+        assert animation["files"]
+        for relative in animation["files"]:
+            assert (output / relative).is_file(), relative
+    return animations
+
+
+def test_spine_recovery_does_not_replace_same_named_resolved_bundle(tmp_path: Path):
+    resolved_atlas = atlas("resolved_part")
+    source = tmp_path / "sample.npk"
+    source.write_bytes(npk_with([
+        (1, resolved_atlas),
+        (2, make_png()),
+        (3, b"resolved skeleton"),
+        (4, atlas("unique_part")),
+        (5, skeleton("unique_part")),
+    ]))
+    names = tmp_path / "names.json"
+    names.write_text(json.dumps({
+        "00000001": "page.atlas",
+        "00000002": "page.png",
+        "00000003": "page.skel",
+    }), encoding="utf-8")
+    output = tmp_path / "out"
+
+    ExtractionPipeline(output, names).run(source)
+
+    assert (output / "curated/spine/page/page.atlas").read_bytes() == resolved_atlas
+    assert (output / "curated/spine/page/page.skel").read_bytes() == b"resolved skeleton"
+    animations = assert_animation_files_exist(output)
+    assert animations[0]["id"] == "page_00000004"
+
+
+def test_spine_recovery_does_not_replace_resolved_bundle_descendant(tmp_path: Path):
+    resolved_atlas = atlas("resolved_part")
+    source = tmp_path / "sample.npk"
+    source.write_bytes(npk_with([
+        (1, resolved_atlas),
+        (2, make_png()),
+        (3, b"resolved skeleton"),
+        (4, atlas("unique_part").replace(b"page.png", b"foo.png")),
+        (5, skeleton("unique_part")),
+    ]))
+    names = tmp_path / "names.json"
+    names.write_text(json.dumps({
+        "00000001": "foo/bar/resolved.atlas",
+        "00000002": "foo/bar/page.png",
+        "00000003": "foo/bar/resolved.skel",
+    }), encoding="utf-8")
+    output = tmp_path / "out"
+
+    ExtractionPipeline(output, names).run(source)
+
+    resolved = output / "curated/spine/foo/bar/resolved"
+    assert (resolved / "resolved.atlas").read_bytes() == resolved_atlas
+    assert (resolved / "resolved.skel").read_bytes() == b"resolved skeleton"
+    assert (resolved / "page.png").is_file()
+    animations = assert_animation_files_exist(output)
+    assert animations[0]["id"] == "foo_00000004"
+
+
+def test_spine_recovery_uses_final_basename_of_backslash_page(tmp_path: Path):
+    source = tmp_path / "sample.npk"
+    source.write_bytes(npk_with([
+        (1, atlas("unique_part").replace(b"page.png", rb"dir\page.png")),
+        (2, skeleton("unique_part")),
+    ]))
+    output = tmp_path / "out"
+
+    ExtractionPipeline(output).run(source)
+
+    animations = assert_animation_files_exist(output)
+    assert animations[0]["id"] == "page"
+    assert (output / "curated/spine/page/page.atlas").is_file()
+    assert not (output / "curated/spine/dir").exists()
+
+
+def test_spine_recovery_disambiguates_windows_case_insensitive_labels(tmp_path: Path):
+    first_atlas = atlas("first_part")
+    source = tmp_path / "sample.npk"
+    source.write_bytes(npk_with([
+        (1, first_atlas),
+        (2, skeleton("first_part")),
+        (3, atlas("second_part").replace(b"page.png", b"PAGE.png")),
+        (4, skeleton("second_part")),
+    ]))
+    output = tmp_path / "out"
+
+    ExtractionPipeline(output).run(source)
+
+    animations = assert_animation_files_exist(output)
+    assert [animation["id"] for animation in animations] == ["page", "PAGE_00000003"]
+    assert (output / "curated/spine/page/page.atlas").read_bytes() == first_atlas
+
+
 def test_extracts_and_reuses_valid_output(tmp_path: Path):
     source = tmp_path / "sample.npk"
     source.write_bytes(npk_with([(1, make_png() + bytes(8))]))

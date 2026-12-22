@@ -135,19 +135,32 @@ def recover_spine_pairs(atlases: dict[str, bytes],
     return pairs
 
 
+def _recovered_label_conflicts(label: str, used: set[str]) -> bool:
+    candidate = label.replace("\\", "/").casefold()
+    for occupied in used:
+        occupied = occupied.replace("\\", "/").casefold()
+        if (candidate == occupied or candidate.startswith(occupied + "/")
+                or occupied.startswith(candidate + "/")):
+            return True
+    return False
+
+
 def recovered_label(atlas_signature: str, pages: tuple[str, ...], used: set[str]) -> str:
-    base = PurePosixPath(pages[0]).stem if pages else atlas_signature
+    base = PurePosixPath(pages[0].replace("\\", "/")).stem if pages else atlas_signature
     label = base
-    if label in used:
+    if _recovered_label_conflicts(label, used):
         label = f"{base}_{atlas_signature}"
     safe = NameResolver.safe(label)
     if safe is None:
         raise ValueError(f"Invalid recovered Spine label: {label}")
     try:
-        label = str(safe_atlas_page(safe))
+        pure = safe_atlas_page(safe)
+        if len(pure.parts) != 1:
+            raise ValueError(f"Nested recovered Spine label: {label}")
+        label = str(pure)
     except ValueError as exc:
         raise ValueError(f"Invalid recovered Spine label: {label}") from exc
-    if label in used:
+    if _recovered_label_conflicts(label, used):
         raise ValueError(f"Conflicting recovered Spine label: {label}")
     used.add(label)
     return label

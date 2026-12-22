@@ -57,6 +57,14 @@ def test_recovered_label_disambiguates_repeated_page_stems():
     assert spine_module.recovered_label("00000002", ("other/page.png",), used) == "page_00000002"
 
 
+def test_recovered_label_uses_one_windows_insensitive_output_component():
+    used = {"page"}
+    assert spine_module.recovered_label("00000002", ("PAGE.png",), used) == "PAGE_00000002"
+    assert spine_module.recovered_label("00000003", (r"dir\page.png",), {"dir/page"}) == "page"
+    assert spine_module.recovered_label("00000004", ("foo/bar.png",), set()) == "bar"
+    assert spine_module.recovered_label("00000005", ("foo.png",), {"Foo/Bar"}) == "foo_00000005"
+
+
 def test_recovered_label_rejects_collision_and_unsafe_label():
     with pytest.raises(ValueError, match="recovered Spine label"):
         spine_module.recovered_label("00000001", (".",), set())
@@ -64,8 +72,6 @@ def test_recovered_label_rejects_collision_and_unsafe_label():
         spine_module.recovered_label(
             "00000001", ("page.png",), {"page", "page_00000001"},
         )
-    with pytest.raises(ValueError, match="recovered Spine label"):
-        spine_module.recovered_label("00000002", (r"dir\page.png",), {"dir/page"})
 
 
 def test_spine_pair_requires_one_consistent_unique_evidence():

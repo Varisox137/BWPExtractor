@@ -102,7 +102,7 @@ class ExtractionPipeline:
         return True
 
     def _recover_spine(self, extracted: list[ExtractedEntry], resolver: NameResolver,
-                       available: dict[str, Path]) -> list[dict]:
+                       available: dict[str, Path], used: set[str]) -> list[dict]:
         raw_paths = {
             f"{item.entry.signature:08x}": self.store.path(item.raw_path)
             for item in extracted
@@ -136,7 +136,6 @@ class ExtractionPipeline:
                 recovered_available.setdefault(basename, path)
 
         animations = []
-        used = set()
         for pair in sorted(pairs, key=lambda pair: pair.atlas):
             atlas_data = atlases[pair.atlas]
             pages = parse_atlas(atlas_data).pages
@@ -302,6 +301,7 @@ class ExtractionPipeline:
                 } else item.raw_path
                 if output:
                     available[resolved.path] = self.store.path(output)
+        reserved = set()
         for item in extracted:
             if item.kind != ResourceKind.ATLAS:
                 continue
@@ -312,9 +312,10 @@ class ExtractionPipeline:
                 self.store, resolved.path,
                 self.store.path(item.raw_path).read_bytes(), available,
             )
+            reserved.add(str(PurePosixPath(bundle.directory).relative_to("curated/spine")))
             if bundle.missing:
                 self.spine_issues.append({"atlas": resolved.path, "missing": bundle.missing})
-        animations = self._recover_spine(extracted, resolver, available)
+        animations = self._recover_spine(extracted, resolver, available, reserved)
         ordered = [records[key] for key in sorted(records)]
         self.store.write_jsonl("manifest/entries.jsonl", [r.to_dict() for r in ordered])
         self.store.write_jsonl("manifest/animations.jsonl", animations)
