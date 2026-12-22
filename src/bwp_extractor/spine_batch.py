@@ -52,6 +52,9 @@ class SpineMatchBatch:
             raise ValueError("No Spine pairs found")
         if any(not isinstance(pair, dict) for pair in pairs):
             raise ValueError("Invalid Spine pair")
+        for pair in pairs:
+            if not isinstance(pair.get("archive"), str) or not pair["archive"]:
+                raise ValueError("Invalid pair archive")
         archives = {pair.get("archive") for pair in pairs}
         if len(archives) != 1:
             raise ValueError("Batch input must contain exactly one archive")
@@ -62,7 +65,10 @@ class SpineMatchBatch:
         for record in records:
             if (record.get("archive") == archive and record.get("kind") == "atlas"
                     and record.get("status") == "success"):
-                atlas_records.setdefault(record.get("signature"), []).append(record)
+                signature = record.get("signature")
+                if not isinstance(signature, str):
+                    raise ValueError("Invalid atlas record signature")
+                atlas_records.setdefault(signature, []).append(record)
 
         counts = Counter({
             "exact": 0, "needs_review": 0, "unmatched": 0,
@@ -104,11 +110,10 @@ class SpineMatchBatch:
                         selected = result["selected"]
                         if status == "exact":
                             mapping[selected] = result["page"]
+                if status in {"unsupported", "skipped"}:
+                    self._clear_atlas_outputs(signature)
             except Exception as exc:
                 status, error = "error", f"{type(exc).__name__}: {exc}"
-            if status in {"unsupported", "skipped"} and isinstance(signature, str) \
-                    and re.fullmatch(r"[0-9A-Fa-f]{8}", signature):
-                self._clear_atlas_outputs(signature)
             counts[status] += 1
             results.append({
                 "atlas": signature,

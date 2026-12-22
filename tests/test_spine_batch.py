@@ -107,6 +107,10 @@ def test_batch_error_continues_and_preserves_old_mapping(tmp_path: Path):
     assert result["counts"]["exact"] == 1
     assert json.loads((output / "manifest/names.json").read_text()) == {"old": "old.png"}
     assert result["pairs"][0]["status"] == "error"
+    disk = json.loads((output / "reports/summary.json").read_text(encoding="utf-8"))
+    assert disk["counts"]["error"] == 1
+    assert disk["counts"]["exact"] == 1
+    assert [pair["status"] for pair in disk["pairs"]] == ["error", "exact"]
 
 
 def test_empty_eligible_has_zero_rate_and_removes_stale_mapping(tmp_path: Path):
@@ -239,3 +243,38 @@ def test_non_object_json_structures_are_rejected(tmp_path: Path):
     (root / "reports/run.json").write_text('{"spine_recovery": []}', encoding="utf-8")
     with pytest.raises(ValueError):
         SpineMatchBatch(root, tmp_path / "other-out").run()
+
+
+def test_unhashable_json_fields_are_rejected_as_value_errors(tmp_path: Path):
+    root = make_batch_root(tmp_path)
+    add_pair(root, "aaaaaaaa", status="unique", archive=["bad"])
+    with pytest.raises(ValueError):
+        SpineMatchBatch(root, tmp_path / "out").run()
+
+    root = make_batch_root(tmp_path / "other")
+    add_atlas(root, ["bad"], pair=False)
+    with pytest.raises(ValueError):
+        SpineMatchBatch(root, tmp_path / "other-out").run()
+
+
+def test_cleanup_io_error_becomes_item_error_and_summary_is_written(tmp_path: Path, monkeypatch):
+    root = make_batch_root(tmp_path)
+    add_atlas(root, "dddddddd", rotated=True)
+    output = tmp_path / "out"
+    store = OutputStore(output / "dddddddd")
+    store.write_json("reports/spine-image-match.json", {"status": "exact"})
+    original_unlink = Path.unlink
+
+    def fail_unlink(path):
+        if path.name == "spine-image-match.json":
+            raise OSError("locked report")
+        return original_unlink(path)
+
+    monkeypatch.setattr(Path, "unlink", fail_unlink)
+
+    result = SpineMatchBatch(root, output).run()
+
+    assert result["counts"]["error"] == 1
+    assert (output / "dddddddd/reports/spine-image-match.json").is_file()
+    disk = json.loads((output / "reports/summary.json").read_text(encoding="utf-8"))
+    assert disk["counts"]["error"] == 1
