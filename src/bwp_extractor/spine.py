@@ -9,10 +9,129 @@ from bwp_extractor.output import OutputStore
 
 
 PAGE = re.compile(rb"(?m)^([^\r\n:]+\.(?:png|jpg|jpeg))\s*$")
+REGION = re.compile(rb"(?m)^([^\r\n \t][^\r\n]*)\r?\n[ \t]+(?:rotate|bounds):")
+SPINE_VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 
 def parse_atlas_pages(data: bytes) -> list[str]:
     return [m.group(1).decode("utf-8") for m in PAGE.finditer(data)]
+
+
+@dataclass(frozen=True)
+class AtlasInfo:
+    pages: tuple[str, ...]
+    regions: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SpinePair:
+    atlas: str
+    skeleton: str | None
+    status: str
+    evidence: tuple[str, ...]
+    candidates: tuple[str, ...]
+
+
+def parse_atlas(data: bytes) -> AtlasInfo:
+    return AtlasInfo(
+        tuple(parse_atlas_pages(data)),
+        tuple(match.group(1).decode("utf-8") for match in REGION.finditer(data)),
+    )
+
+
+def _read_spine_string(data: bytes, offset: int) -> tuple[str, int] | None:
+    length = 0
+    shift = 0
+    for _ in range(5):
+        if offset >= len(data):
+            return None
+        byte = data[offset]
+        offset += 1
+        length |= (byte & 0x7f) << shift
+        if not byte & 0x80:
+            break
+        shift += 7
+    else:
+        return None
+    if length <= 0:
+        return None
+    end = offset + length - 1
+    if end > len(data):
+        return None
+    try:
+        value = data[offset:end].decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if end < len(data) and data[end] == 0:
+        end += 1
+    return value, end
+
+
+def is_spine_skeleton(data: bytes) -> bool:
+    first = _read_spine_string(data, 0)
+    if first is None:
+        return False
+    second = _read_spine_string(data, first[1])
+    return second is not None and SPINE_VERSION.fullmatch(second[0]) is not None
+
+
+def recover_spine_pairs(atlases: dict[str, bytes],
+                        skeletons: dict[str, bytes]) -> list[SpinePair]:
+    atlas_regions = {name: set(parse_atlas(data).regions) for name, data in atlases.items()}
+    tokens = set().union(*(regions for regions in atlas_regions.values()))
+    encoded_tokens = {token.encode("utf-8"): token for token in tokens}
+    lengths = {len(token) + 1 for token in encoded_tokens}
+    token_to_skeletons = {token: set() for token in tokens}
+
+    for name, data in skeletons.items():
+        if not is_spine_skeleton(data):
+            continue
+        for offset, prefix in enumerate(data):
+            if prefix not in lengths:
+                continue
+            token = encoded_tokens.get(data[offset + 1:offset + prefix])
+            if token is not None:
+                token_to_skeletons[token].add(name)
+
+    pairs = []
+    unique_owners = {}
+    for atlas_name in sorted(atlas_regions):
+        regions = atlas_regions[atlas_name]
+        unique_claims = {
+            skeleton
+            for token in regions
+            if len(token_to_skeletons[token]) == 1
+            for skeleton in token_to_skeletons[token]
+        }
+        all_candidates = set().union(*(token_to_skeletons[token] for token in regions))
+        evidence = tuple(sorted(token for token in regions if token_to_skeletons[token]))
+        if len(unique_claims) == 1:
+            skeleton = next(iter(unique_claims))
+            status = "unique"
+        elif unique_claims:
+            skeleton = None
+            status = "conflicting"
+        elif all_candidates:
+            skeleton = None
+            status = "ambiguous"
+        else:
+            skeleton = None
+            status = "unmatched"
+        if status == "unique":
+            unique_owners.setdefault(skeleton, []).append(len(pairs))
+        pairs.append(SpinePair(
+            atlas_name, skeleton, status, evidence, tuple(sorted(all_candidates)),
+        ))
+
+    for owners in unique_owners.values():
+        if len(owners) < 2:
+            continue
+        for index in owners:
+            pair = pairs[index]
+            pairs[index] = SpinePair(
+                pair.atlas, None, "conflicting", pair.evidence, pair.candidates,
+            )
+    return pairs
 
 
 @dataclass(frozen=True)

@@ -4,15 +4,99 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from bwp_extractor.output import OutputStore
-from bwp_extractor.spine import build_spine_bundle, parse_atlas_pages
+from bwp_extractor.spine import (
+    build_spine_bundle,
+    is_spine_skeleton,
+    parse_atlas,
+    parse_atlas_pages,
+    recover_spine_pairs,
+)
 
 
 ATLAS = (b"hero.png\nsize: 4,4\nformat: RGBA8888\nfilter: Linear,Linear\n"
          b"repeat: none\nbody\n  bounds: 0,0,4,4\n")
 
 
+def skeleton(*strings: str) -> bytes:
+    body = b"\x05hash\x073.6.52" + b"\x05root"
+    return body + b"".join(bytes([len(value.encode()) + 1]) + value.encode() for value in strings)
+
+
+def atlas(*regions: str) -> bytes:
+    body = b"\npage.png\nsize: 64,64\nformat: RGBA8888\nfilter: Linear,Linear\nrepeat: none\n"
+    return body + b"".join(
+        name.encode() + b"\n  rotate: false\n  xy: 0, 0\n  size: 1,1\n"
+        for name in regions
+    )
+
+
 def test_reads_atlas_pages():
     assert parse_atlas_pages(ATLAS) == ["hero.png"]
+
+
+@pytest.mark.parametrize("property_line", [b"rotate: false", b"bounds: 0,0,1,1"])
+def test_parses_atlas_regions(property_line: bytes):
+    data = atlas("first_part", "second_part").replace(
+        b"  rotate: false", b"  " + property_line, 1,
+    )
+
+    info = parse_atlas(data)
+
+    assert info.pages == ("page.png",)
+    assert info.regions == ("first_part", "second_part")
+    assert recover_spine_pairs(
+        {"none": atlas("missing")}, {"one": skeleton("other")},
+    )[0].status == "unmatched"
+
+
+def test_spine_pair_requires_one_consistent_unique_evidence():
+    pairs = recover_spine_pairs(
+        {"a": atlas("unique_part", "shared"), "b": atlas("shared")},
+        {"one": skeleton("unique_part", "shared"), "two": skeleton("shared")},
+    )
+
+    assert [(p.atlas, p.skeleton, p.status) for p in pairs] == [
+        ("a", "one", "unique"), ("b", None, "ambiguous"),
+    ]
+    assert pairs[0].evidence == ("shared", "unique_part")
+    assert pairs[0].candidates == ("one", "two")
+    assert pairs[1].evidence == ("shared",)
+    assert pairs[1].candidates == ("one", "two")
+
+
+def test_spine_pair_rejects_conflicting_evidence_and_duplicate_claims():
+    pairs = recover_spine_pairs(
+        {"a": atlas("left", "right"), "b": atlas("left"), "c": atlas("left")},
+        {"left": skeleton("left"), "right": skeleton("right")},
+    )
+
+    assert [p.status for p in pairs] == ["conflicting", "conflicting", "conflicting"]
+    assert all(p.skeleton is None for p in pairs)
+    assert is_spine_skeleton(skeleton("part"))
+    assert not is_spine_skeleton(b"not a skeleton")
+
+
+def test_spine_pair_requires_length_prefixed_complete_region_name():
+    pairs = recover_spine_pairs(
+        {"a": atlas("part")},
+        {"one": skeleton("part_extra")},
+    )
+
+    assert [(p.skeleton, p.status, p.evidence, p.candidates) for p in pairs] == [
+        (None, "unmatched", (), ()),
+    ]
+
+
+@pytest.mark.parametrize("data", [
+    b"\x05hash",
+    b"\x05hash\x073.6",
+    b"\x05hash\x07not-semver",
+    b"\x05hash\x0d3.6.52-extra",
+    b"\x02\xff\x073.6.52",
+    b"\x05hash\x03\xff\xff",
+])
+def test_rejects_malformed_spine_skeletons(data: bytes):
+    assert not is_spine_skeleton(data)
 
 
 def available_files(tmp_path: Path, atlas_path: str, atlas_data: bytes = ATLAS,
