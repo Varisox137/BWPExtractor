@@ -122,3 +122,58 @@ def test_failed_conversion_preserves_old_output_and_removes_temporary_files(
     assert "invalid media" in records[0].error
     assert target.read_bytes() == b"old output"
     assert list(target.parent.iterdir()) == [target]
+
+
+def test_media_output_failure_does_not_stop_batch(tmp_path: Path, monkeypatch):
+    source = tmp_path / "in"
+    source.mkdir()
+    (source / "a.h264.usm").write_bytes(b"h264")
+    (source / "b.vp9.usm").write_bytes(b"vp9")
+    original_media_output = media_output
+
+    def fail_first_output(relative):
+        if relative == "a.h264.usm":
+            raise ValueError("unsafe media output")
+        return original_media_output(relative)
+
+    monkeypatch.setattr("bwp_extractor.media.media_output", fail_first_output)
+    monkeypatch.setattr("bwp_extractor.media.subprocess.run", successful_ffmpeg([]))
+    output = tmp_path / "out"
+
+    records = MediaPipeline(output, ffmpeg="fake-ffmpeg").run(source)
+
+    assert [(record.source, record.status) for record in records] == [
+        ("a.h264.usm", "conversion_failed"), ("b.vp9.usm", "complete"),
+    ]
+    assert records[0].error == "unsafe media output"
+    assert (output / "converted/video/b.webm").is_file()
+    report = json.loads((output / "reports/media.json").read_text(encoding="utf-8"))
+    assert report == {"status": {"conversion_failed": 1, "complete": 1}}
+
+
+def test_output_store_path_failure_does_not_stop_batch(tmp_path: Path, monkeypatch):
+    source = tmp_path / "in"
+    source.mkdir()
+    (source / "a.h264.usm").write_bytes(b"h264")
+    (source / "b.vp9.usm").write_bytes(b"vp9")
+    monkeypatch.setattr("bwp_extractor.media.subprocess.run", successful_ffmpeg([]))
+    output = tmp_path / "out"
+    pipeline = MediaPipeline(output, ffmpeg="fake-ffmpeg")
+    original_path = pipeline.store.path
+
+    def fail_first_path(relative):
+        if relative == "converted/video/a.mp4":
+            raise ValueError("Output escapes root")
+        return original_path(relative)
+
+    monkeypatch.setattr(pipeline.store, "path", fail_first_path)
+
+    records = pipeline.run(source)
+
+    assert [(record.source, record.status) for record in records] == [
+        ("a.h264.usm", "conversion_failed"), ("b.vp9.usm", "complete"),
+    ]
+    assert records[0].error == "Output escapes root"
+    assert (output / "converted/video/b.webm").is_file()
+    report = json.loads((output / "reports/media.json").read_text(encoding="utf-8"))
+    assert report == {"status": {"conversion_failed": 1, "complete": 1}}

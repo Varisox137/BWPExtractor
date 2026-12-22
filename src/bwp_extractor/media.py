@@ -81,9 +81,9 @@ class MediaPipeline:
         self, source: Path, relative: str, codec: str, cached: dict | None,
     ) -> MediaRecord:
         digest = None
-        output = media_output(relative)
-        target = self.store.path(output)
         try:
+            output = media_output(relative)
+            target = self.store.path(output)
             digest = self._sha256(source)
             if (cached and cached.get("sha256") == digest
                     and cached.get("output") == output and target.is_file()):
