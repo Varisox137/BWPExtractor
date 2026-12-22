@@ -98,7 +98,12 @@ class MediaPipeline:
             temporary = Path(temporary_name)
             try:
                 ffmpeg = self.ffmpeg or imageio_ffmpeg.get_ffmpeg_exe()
-                self._run_ffmpeg([ffmpeg, "-i", str(source), "-c", "copy", str(temporary)])
+                command = [ffmpeg, "-i", str(source), "-map", "0:v:0", "-c", "copy"]
+                if codec == "vp9":
+                    command.extend([
+                        "-bsf:v", "vp9_superframe_split", "-fflags", "-autobsf",
+                    ])
+                self._run_ffmpeg([*command, str(temporary)])
                 self._validate_container(temporary, codec)
                 self._run_ffmpeg([
                     ffmpeg, "-v", "error", "-i", str(temporary),

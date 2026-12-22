@@ -49,6 +49,13 @@ def test_media_pipeline_converts_and_reports_unsupported(tmp_path: Path, monkeyp
     assert (tmp_path / "out/converted/video/a.mp4").is_file()
     assert (tmp_path / "out/converted/video/b.webm").is_file()
     assert all(command[command.index("-c") + 1] == "copy" for command in calls if "-c" in command)
+    conversions = [command for command in calls if "-i" in command and command[-1] != "-"]
+    assert all(command[command.index("-map") + 1] == "0:v:0" for command in conversions)
+    vp9 = next(command for command in conversions if command[-1].endswith(".webm"))
+    h264 = next(command for command in conversions if command[-1].endswith(".mp4"))
+    assert vp9[vp9.index("-bsf:v") + 1] == "vp9_superframe_split"
+    assert vp9[vp9.index("-fflags") + 1] == "-autobsf"
+    assert "-bsf:v" not in h264
     assert records[0].sha256 == hashlib.sha256(b"h264").hexdigest()
     assert records[2].error == "Unsupported USM codec tag"
     animations = [json.loads(line) for line in (
