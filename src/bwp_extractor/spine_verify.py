@@ -1,12 +1,16 @@
 from collections import Counter
 import io
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
+import tempfile
 
 from PIL import Image, ImageDraw
 
 from bwp_extractor.output import OutputStore
+from bwp_extractor.spine import build_spine_bundle
 
 
 class SpineVerifier:
@@ -27,27 +31,47 @@ class SpineVerifier:
         if not path.is_file():
             raise ValueError(f"Batch summary not found: {path}")
         summary = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(summary, dict) or not isinstance(summary.get("archive"), str):
+        if not isinstance(summary, dict) or not summary.get("archive"):
             raise ValueError("Invalid batch summary")
         pairs = summary.get("pairs")
         if not isinstance(pairs, list):
             raise ValueError("Invalid batch pairs")
-        exact = [pair for pair in pairs if pair.get("status") == "exact"]
+        exact = []
+        seen = set()
+        for pair in pairs:
+            if not isinstance(pair, dict):
+                raise ValueError("Invalid batch pair")
+            atlas = pair.get("atlas")
+            if not isinstance(atlas, str) or not re.fullmatch(r"[0-9A-Fa-f]{8}", atlas):
+                raise ValueError("Invalid atlas signature")
+            if atlas in seen:
+                raise ValueError(f"Duplicate atlas: {atlas}")
+            seen.add(atlas)
+            if pair.get("status") != "exact":
+                continue
+            selected = pair.get("selected")
+            skeleton = pair.get("skeleton")
+            if not isinstance(selected, str) or not re.fullmatch(r"[0-9A-Fa-f]{8}", selected):
+                raise ValueError("Invalid selected signature")
+            if not isinstance(skeleton, str) or not skeleton:
+                raise ValueError("Invalid skeleton signature")
+            report_path = self.batch / atlas / "reports/spine-image-match.json"
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            if report.get("selected") != selected or not report.get("page"):
+                raise ValueError(f"Invalid names mapping for {atlas}")
+            pair["page"] = report["page"]
+            exact.append(pair)
         if not exact:
             raise ValueError("No exact resources found")
         summary["exact"] = exact
         return summary
 
-    def _animations(self) -> dict:
-        path = self.output / "manifest/animations.jsonl"
-        if not path.is_file():
-            raise ValueError(f"Animation manifest not found: {path}")
-        result = {}
-        for line in path.read_text(encoding="utf-8").splitlines():
-            record = json.loads(line)
-            if isinstance(record, dict) and isinstance(record.get("id"), str):
-                result[record["id"]] = record
-        return result
+    def _batch_file(self, relative: str) -> Path:
+        root = self.batch.resolve()
+        target = root.joinpath(*Path(relative).parts).resolve()
+        if root not in target.parents or not target.is_file():
+            raise ValueError(f"Invalid batch resource: {relative}")
+        return target
 
     def _resource_path(self, relative: str) -> Path:
         root = self.output.resolve()
@@ -56,19 +80,40 @@ class SpineVerifier:
             raise ValueError(f"Invalid animation resource: {relative}")
         return target
 
-    def _verify_item(self, pair: dict, animations: dict) -> dict:
+    def _verify_item(self, pair: dict) -> dict:
         atlas = pair["atlas"]
         selected = pair.get("selected")
         try:
-            record = animations.get(atlas)
-            if record is None or record.get("status") != "complete" or record.get("missing"):
-                raise ValueError("Animation is incomplete")
-            files = record.get("files")
-            if not isinstance(files, list) or not files:
-                raise ValueError("Animation files are missing")
-            paths = [self._resource_path(relative) for relative in files]
+            archive = self._archive
+            atlas_path = self._batch_file(f"raw/{archive}/{atlas}.atlas")
+            skeleton_path = self._batch_file(f"raw/{archive}/{pair['skeleton']}.binary")
+            image_path = self._batch_file(f"converted/{archive}/{selected}.png")
+            stem = Path(pair["page"]).stem
+            bundle = build_spine_bundle(
+                self.store, f"{stem}.atlas", atlas_path.read_bytes(), {
+                    f"{stem}.atlas": atlas_path,
+                    f"{stem}.skel": skeleton_path,
+                    pair["page"]: image_path,
+                },
+            )
+            if bundle.missing:
+                raise ValueError(f"Animation is incomplete: {', '.join(bundle.missing)}")
+            record = {
+                "schema_version": 1,
+                "id": stem,
+                "type": "spine",
+                "status": "complete",
+                "files": list(bundle.files),
+                "source": {
+                    "archive": archive,
+                    "atlas": atlas,
+                    "skeleton": pair["skeleton"],
+                },
+                "missing": [],
+            }
+            paths = [self._resource_path(relative) for relative in record["files"]]
             skel = next(path for path in paths if path.suffix == ".skel")
-            atlas_path = next(path for path in paths if path.suffix == ".atlas")
+            bundled_atlas = next(path for path in paths if path.suffix == ".atlas")
             query = subprocess.run(
                 [str(self.viewer), "query", str(skel), "--animation"],
                 capture_output=True, text=True,
@@ -76,9 +121,10 @@ class SpineVerifier:
             if query.returncode != 0:
                 raise RuntimeError(f"Spine query failed: {query.returncode}")
             names = []
-            for line in query.stdout.splitlines():
+            for line in (query.stdout or "").splitlines():
                 value = line.strip()
-                if not value or value.startswith(">") or value == "Name\tDuration":
+                if (not value or "\t" not in value or value.startswith(">")
+                        or value == "Name\tDuration"):
                     continue
                 names.append(value.split("\t", 1)[0].strip())
             if not names:
@@ -86,45 +132,60 @@ class SpineVerifier:
             animation = "born" if "born" in names else names[0]
             frame = self.store.path(f"frames/{atlas}.png")
             frame.parent.mkdir(parents=True, exist_ok=True)
-            exported = subprocess.run([
-                str(self.viewer), "export", str(skel), "--atlas", str(atlas_path),
-                "-f", "Png", "-o", str(frame), "-a", animation,
-                "--time", "0", "--no-progress",
-            ])
-            if exported.returncode != 0:
-                raise RuntimeError(f"Spine export failed: {exported.returncode}")
-            with Image.open(frame) as image:
-                image.verify()
-            with Image.open(frame) as image:
-                if not image.width or not image.height:
-                    raise ValueError("Empty rendered image")
-                if image.convert("RGBA").getchannel("A").getbbox() is None:
-                    raise ValueError("Rendered image is fully transparent")
+            with tempfile.TemporaryDirectory(dir=frame.parent) as temporary:
+                temporary_frame = Path(temporary) / "frame.png"
+                exported = subprocess.run([
+                    str(self.viewer), "export", str(skel), "--atlas", str(bundled_atlas),
+                    "-f", "Png", "-o", str(temporary_frame), "-a", animation,
+                    "--time", "0", "--no-progress",
+                ])
+                if exported.returncode != 0:
+                    raise RuntimeError(f"Spine export failed: {exported.returncode}")
+                with Image.open(temporary_frame) as image:
+                    image.verify()
+                with Image.open(temporary_frame) as image:
+                    if not image.width or not image.height:
+                        raise ValueError("Empty rendered image")
+                    if image.convert("RGBA").getchannel("A").getbbox() is None:
+                        raise ValueError("Rendered image is fully transparent")
+                os.replace(temporary_frame, frame)
             return {
                 "atlas": atlas, "selected": selected, "status": "exported",
+                "visual_status": "needs_visual_review",
                 "animation": animation, "frame": f"frames/{atlas}.png", "error": None,
+                "record": record,
             }
         except Exception as exc:
             return {
                 "atlas": atlas, "selected": selected, "status": "error",
+                "visual_status": "not_reviewed",
                 "animation": None, "frame": None,
                 "error": f"{type(exc).__name__}: {exc}",
             }
 
     def _frequent_candidates(self, pairs: list[dict]) -> list[dict]:
         counts = Counter()
+        warnings = []
         for pair in pairs:
             path = self.batch / pair["atlas"] / "reports/spine-image-match.json"
             if not path.is_file():
                 continue
-            report = json.loads(path.read_text(encoding="utf-8"))
-            candidates = report.get("candidates")
-            if isinstance(candidates, list) and candidates:
-                counts[candidates[0]["signature"]] += 1
-        return [
+            try:
+                report = json.loads(path.read_text(encoding="utf-8"))
+                candidates = report.get("candidates")
+                if isinstance(candidates, list) and candidates:
+                    counts[candidates[0]["signature"]] += 1
+            except Exception as exc:
+                warnings.append({
+                    "atlas": pair["atlas"],
+                    "error": f"{type(exc).__name__}: {exc}",
+                })
+        result = [
             {"signature": signature, "count": count}
             for signature, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
         ]
+        self.warnings = warnings
+        return result
 
     def _write_contact_sheet(self, archive: str, items: list[dict]) -> None:
         cell_width, cell_height, header = 220, 250, 36
@@ -161,28 +222,18 @@ class SpineVerifier:
             raise ValueError("Batch names mapping not found")
         batch_summary = self._summary()
         archive = batch_summary["archive"]
+        if archive != self.npk.name:
+            raise ValueError("Batch archive does not match NPK")
+        self._archive = archive
         exact = batch_summary["exact"]
-        extracted = subprocess.run([
-            "uv", "run", "bwp-extractor", "extract", str(self.npk),
-            "--output", str(self.output), "--names", str(self.batch / "manifest/names.json"),
-        ])
-        if extracted.returncode != 0:
-            items = [{
-                "atlas": pair["atlas"], "selected": pair.get("selected"),
-                "status": "error", "animation": None, "frame": None,
-                "error": f"Extract failed: {extracted.returncode}",
-            } for pair in exact]
-        else:
-            try:
-                animations = self._animations()
-            except Exception as exc:
-                items = [{
-                    "atlas": pair["atlas"], "selected": pair.get("selected"),
-                    "status": "error", "animation": None, "frame": None,
-                    "error": f"{type(exc).__name__}: {exc}",
-                } for pair in exact]
-            else:
-                items = [self._verify_item(pair, animations) for pair in exact]
+        self.warnings = []
+        items = [self._verify_item(pair) for pair in exact]
+        records = []
+        for item in items:
+            record = item.pop("record", None)
+            if record is not None:
+                records.append(record)
+        self.store.write_jsonl("manifest/animations.jsonl", records)
         shared = {}
         for pair in exact:
             shared.setdefault(pair.get("selected"), []).append(pair["atlas"])
@@ -197,6 +248,7 @@ class SpineVerifier:
             "items": items,
             "shared_exact": shared_exact,
             "frequent_top_candidates": self._frequent_candidates(batch_summary["pairs"]),
+            "warnings": self.warnings,
         }
         self.store.write_json("reports/verify.json", result)
         self._write_contact_sheet(archive, items)
