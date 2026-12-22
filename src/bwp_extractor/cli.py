@@ -6,6 +6,7 @@ import sys
 
 from bwp_extractor.media import MediaPipeline
 from bwp_extractor.pipeline import ExtractionPipeline
+from bwp_extractor.spine_match import SpineImageMatcher
 
 
 def parser() -> argparse.ArgumentParser:
@@ -26,6 +27,11 @@ def parser() -> argparse.ArgumentParser:
     media.add_argument("input", type=Path)
     media.add_argument("--output", type=Path, required=True)
     media.add_argument("--ffmpeg")
+    spine_match = sub.add_parser("spine-match")
+    spine_match.add_argument("input", type=Path)
+    spine_match.add_argument("--atlas", required=True)
+    spine_match.add_argument("--output", type=Path, required=True)
+    spine_match.add_argument("--select")
     return result
 
 
@@ -48,6 +54,13 @@ def main(argv=None) -> int:
             print(f"media: {error}", file=sys.stderr)
             return 1
         return 1 if any(record.status != "complete" for record in records) else 0
+    if args.command == "spine-match":
+        try:
+            SpineImageMatcher(args.input, args.output).run(args.atlas, args.select)
+        except (OSError, ValueError) as error:
+            print(f"spine-match: {error}", file=sys.stderr)
+            return 1
+        return 0
     pipeline = ExtractionPipeline(args.output, args.names, args.patch)
     records = pipeline.run(args.input)
     counts = Counter(r.status.value for r in records)

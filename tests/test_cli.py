@@ -362,3 +362,40 @@ def test_media_command_rejects_invalid_input(
     assert source_name in capsys.readouterr().err
     assert not (output / "reports/media.json").exists()
     assert not (output / "manifest/media.jsonl").exists()
+
+
+def test_spine_match_command_forwards_arguments(tmp_path: Path, monkeypatch):
+    from bwp_extractor.spine_match import SpineImageMatcher
+
+    captured = {}
+
+    def run(self, atlas, select=None):
+        captured.update(atlas=atlas, select=select, root=self.extract_root,
+                        output=self.store.root)
+        return {"status": "needs_review", "selected": None, "candidates": []}
+
+    monkeypatch.setattr(SpineImageMatcher, "run", run)
+
+    assert main([
+        "spine-match", str(tmp_path / "extract"), "--atlas", "001bc587",
+        "--output", str(tmp_path / "out"), "--select", "d41f1db8",
+    ]) == 0
+    assert captured == {
+        "atlas": "001bc587", "select": "d41f1db8",
+        "root": tmp_path / "extract", "output": (tmp_path / "out").resolve(),
+    }
+
+
+def test_spine_match_command_reports_errors(tmp_path: Path, monkeypatch, capsys):
+    from bwp_extractor.spine_match import SpineImageMatcher
+
+    def fail(self, atlas, select=None):
+        raise ValueError("Unsupported atlas geometry")
+
+    monkeypatch.setattr(SpineImageMatcher, "run", fail)
+
+    assert main([
+        "spine-match", str(tmp_path / "extract"), "--atlas", "001bc587",
+        "--output", str(tmp_path / "out"),
+    ]) == 1
+    assert "Unsupported atlas geometry" in capsys.readouterr().err
