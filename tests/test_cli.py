@@ -288,3 +288,43 @@ def test_unmatched_patch_name_is_reported_and_fails(tmp_path: Path):
         "patch": "missing/nested.npk",
         "error": "Patch archive not found",
     }]
+
+
+def test_media_command_returns_success_and_forwards_arguments(tmp_path: Path, monkeypatch):
+    from bwp_extractor.media import MediaPipeline, MediaRecord
+
+    source = tmp_path / "input"
+    output = tmp_path / "output"
+    captured = {}
+
+    def run(self, input_path):
+        captured.update(input=input_path, output=self.store.root, ffmpeg=self.ffmpeg)
+        return [MediaRecord("a.h264.usm", "converted/video/a.mp4", "h264",
+                            "complete", "abc", None)]
+
+    monkeypatch.setattr(MediaPipeline, "run", run)
+
+    assert main([
+        "media", str(source), "--output", str(output), "--ffmpeg", "custom-ffmpeg",
+    ]) == 0
+    assert captured == {
+        "input": source,
+        "output": output.resolve(),
+        "ffmpeg": "custom-ffmpeg",
+    }
+
+
+@pytest.mark.parametrize("status", ["unsupported", "conversion_failed"])
+def test_media_command_returns_failure_for_incomplete_records(
+    tmp_path: Path, monkeypatch, status: str,
+):
+    from bwp_extractor.media import MediaPipeline, MediaRecord
+
+    def run(self, input_path):
+        return [MediaRecord("a.usm", None, None, status, None, "failed")]
+
+    monkeypatch.setattr(MediaPipeline, "run", run)
+
+    assert main([
+        "media", str(tmp_path / "input"), "--output", str(tmp_path / "output"),
+    ]) == 1

@@ -3,6 +3,7 @@ from collections import Counter
 import json
 from pathlib import Path
 
+from bwp_extractor.media import MediaPipeline
 from bwp_extractor.pipeline import ExtractionPipeline
 
 
@@ -20,6 +21,10 @@ def parser() -> argparse.ArgumentParser:
                 "--patch", action="append", default=[],
                 help="Archive relative name; repeat from low to high priority",
             )
+    media = sub.add_parser("media")
+    media.add_argument("input", type=Path)
+    media.add_argument("--output", type=Path, required=True)
+    media.add_argument("--ffmpeg")
     return result
 
 
@@ -35,6 +40,9 @@ def main(argv=None) -> int:
         }
         print(json.dumps(summary, ensure_ascii=False))
         return 1 if issues or any(r.status != "success" for r in records) else 0
+    if args.command == "media":
+        records = MediaPipeline(args.output, args.ffmpeg).run(args.input)
+        return 1 if any(record.status != "complete" for record in records) else 0
     pipeline = ExtractionPipeline(args.output, args.names, args.patch)
     records = pipeline.run(args.input)
     counts = Counter(r.status.value for r in records)
