@@ -20,6 +20,10 @@ class MediaRecord:
     status: str
     sha256: str | None
     error: str | None
+    converter_version: str | None = None
+    ffmpeg_path: str | None = None
+    ffmpeg_version: str | None = None
+    output_sha256: str | None = None
 
 
 def media_output(relative: str) -> str:
@@ -38,6 +42,12 @@ class MediaPipeline:
         self.ffmpeg = ffmpeg
 
     def run(self, source: Path) -> list[MediaRecord]:
+        if not source.exists():
+            raise FileNotFoundError(f"Media input not found: {source}")
+        if source.is_file() and source.suffix.lower() != ".usm":
+            raise ValueError(f"Media input file must have .usm extension: {source}")
+        if not source.is_file() and not source.is_dir():
+            raise ValueError(f"Media input must be a USM file or directory: {source}")
         files = [source] if source.is_file() else sorted(
             path for path in source.rglob("*")
             if path.is_file() and path.suffix.lower() == ".usm"
@@ -69,11 +79,12 @@ class MediaPipeline:
         if not path.is_file():
             return {}
         try:
-            return {
-                row["source"]: row
-                for row in (json.loads(line) for line in path.read_text(encoding="utf-8").splitlines())
-                if row.get("status") == "complete"
-            }
+            cached = {}
+            for line in path.read_text(encoding="utf-8").splitlines():
+                row = json.loads(line)
+                if isinstance(row, dict) and row.get("status") == "complete":
+                    cached[row["source"]] = row
+            return cached
         except (OSError, ValueError, KeyError, TypeError):
             return {}
 
@@ -84,10 +95,22 @@ class MediaPipeline:
         try:
             output = media_output(relative)
             target = self.store.path(output)
+            ffmpeg = self.ffmpeg or imageio_ffmpeg.get_ffmpeg_exe()
+            ffmpeg_version = self._ffmpeg_version(ffmpeg)
             digest = self._sha256(source)
-            if (cached and cached.get("sha256") == digest
-                    and cached.get("output") == output and target.is_file()):
-                return MediaRecord(relative, output, codec, "complete", digest, None)
+            if (cached and cached.get("source") == relative
+                    and cached.get("sha256") == digest
+                    and cached.get("output") == output
+                    and cached.get("codec") == codec
+                    and cached.get("converter_version") == self.VERSION
+                    and cached.get("ffmpeg_path") == ffmpeg
+                    and cached.get("ffmpeg_version") == ffmpeg_version
+                    and cached.get("output_sha256") and target.is_file()
+                    and self._sha256(target) == cached["output_sha256"]):
+                return MediaRecord(
+                    relative, output, codec, "complete", digest, None,
+                    self.VERSION, ffmpeg, ffmpeg_version, cached["output_sha256"],
+                )
 
             target.parent.mkdir(parents=True, exist_ok=True)
             fd, temporary_name = tempfile.mkstemp(
@@ -97,7 +120,6 @@ class MediaPipeline:
             os.unlink(temporary_name)
             temporary = Path(temporary_name)
             try:
-                ffmpeg = self.ffmpeg or imageio_ffmpeg.get_ffmpeg_exe()
                 command = [ffmpeg, "-i", str(source), "-map", "0:v:0", "-c", "copy"]
                 if codec == "vp9":
                     command.extend([
@@ -113,9 +135,24 @@ class MediaPipeline:
             finally:
                 if temporary.exists():
                     temporary.unlink()
-            return MediaRecord(relative, output, codec, "complete", digest, None)
+            output_digest = self._sha256(target)
+            return MediaRecord(
+                relative, output, codec, "complete", digest, None,
+                self.VERSION, ffmpeg, ffmpeg_version, output_digest,
+            )
         except Exception as error:
             return MediaRecord(relative, None, codec, "conversion_failed", digest, str(error))
+
+    @staticmethod
+    def _ffmpeg_version(ffmpeg: str) -> str:
+        result = subprocess.run([ffmpeg, "-version"], capture_output=True, text=True)
+        if result.returncode:
+            message = result.stderr or result.stdout or "ffmpeg -version failed"
+            raise RuntimeError(message.strip())
+        version = (result.stdout or result.stderr).strip().splitlines()
+        if not version:
+            raise RuntimeError("ffmpeg -version returned no version")
+        return version[0]
 
     @staticmethod
     def _run_ffmpeg(command: list[str]) -> None:
@@ -126,7 +163,8 @@ class MediaPipeline:
 
     @staticmethod
     def _validate_container(path: Path, codec: str) -> None:
-        header = path.read_bytes()[:12]
+        with path.open("rb") as stream:
+            header = stream.read(12)
         valid = header[4:8] == b"ftyp" if codec == "h264" else header.startswith(b"\x1aE\xdf\xa3")
         if not valid:
             raise ValueError(f"Invalid {codec} container")

@@ -102,66 +102,82 @@ class ExtractionPipeline:
         return True
 
     def _recover_spine(self, extracted: list[ExtractedEntry], resolver: NameResolver,
-                       available: dict[str, Path], used: set[str]) -> list[dict]:
-        raw_paths = {
-            f"{item.entry.signature:08x}": self.store.path(item.raw_path)
-            for item in extracted
-        }
-        raw_data = {signature: path.read_bytes() for signature, path in raw_paths.items()}
-        atlases = {}
+                       available: dict[str, dict[str, Path]], used: set[str]) -> list[dict]:
+        grouped: dict[str, list[ExtractedEntry]] = {}
         for item in extracted:
-            signature = f"{item.entry.signature:08x}"
-            if (item.kind == ResourceKind.ATLAS
-                    and not resolver.resolve(item.entry.signature).path):
-                atlases[signature] = raw_data[signature]
-        skeletons = {
-            signature: data for signature, data in raw_data.items() if is_spine_skeleton(data)
-        }
-        pairs = recover_spine_pairs(atlases, skeletons)
-        self.spine_recovery = {
-            "counts": dict(Counter(pair.status for pair in pairs)),
-            "pairs": [{
-                "atlas": pair.atlas,
-                "skeleton": pair.skeleton,
-                "status": pair.status,
-                "evidence": list(pair.evidence),
-                "candidates": list(pair.candidates),
-            } for pair in sorted(pairs, key=lambda pair: pair.atlas)],
-        }
-        basename_counts = Counter(PurePosixPath(name).name for name in available)
-        recovered_available = dict(available)
-        for name, path in available.items():
-            basename = PurePosixPath(name).name
-            if basename_counts[basename] == 1:
-                recovered_available.setdefault(basename, path)
+            grouped.setdefault(item.archive.relative_name, []).append(item)
 
         animations = []
-        for pair in sorted(pairs, key=lambda pair: pair.atlas):
-            atlas_data = atlases[pair.atlas]
-            pages = parse_atlas(atlas_data).pages
-            label = recovered_label(pair.atlas, pages, used)
-            atlas_path = f"{label}.atlas"
-            pair_available = dict(recovered_available)
-            pair_available[atlas_path] = raw_paths[pair.atlas]
-            if pair.status == "unique" and pair.skeleton:
-                pair_available[f"{label}.skel"] = raw_paths[pair.skeleton]
-            bundle = build_spine_bundle(
-                self.store, atlas_path, atlas_data, pair_available,
-            )
-            animations.append({
-                "schema_version": 1,
-                "id": label,
-                "type": "spine",
-                "status": "complete" if pair.status == "unique" and not bundle.missing
-                          else "incomplete",
-                "files": list(bundle.files),
-                "source": {"atlas": pair.atlas, "skeleton": pair.skeleton},
-                "evidence": {
-                    "regions": list(pair.evidence),
+        pair_reports = []
+        pair_counts = Counter()
+        for archive_name in sorted(grouped):
+            items = grouped[archive_name]
+            raw_paths = {
+                f"{item.entry.signature:08x}": self.store.path(item.raw_path)
+                for item in items
+            }
+            atlases = {}
+            skeletons = {}
+            for item in sorted(items, key=lambda item: (item.entry.signature, item.entry.index)):
+                signature = f"{item.entry.signature:08x}"
+                data = raw_paths[signature].read_bytes()
+                if (item.kind == ResourceKind.ATLAS
+                        and not resolver.resolve(item.entry.signature).path):
+                    atlases[signature] = data
+                if is_spine_skeleton(data):
+                    skeletons[signature] = data
+                del data
+            pairs = recover_spine_pairs(atlases, skeletons)
+            pair_counts.update(pair.status for pair in pairs)
+            for pair in sorted(pairs, key=lambda pair: pair.atlas):
+                pair_reports.append({
+                    "archive": archive_name,
+                    "atlas": pair.atlas,
+                    "skeleton": pair.skeleton,
+                    "status": pair.status,
+                    "evidence": list(pair.evidence),
                     "candidates": list(pair.candidates),
-                },
-                "missing": list(bundle.missing),
-            })
+                })
+
+            archive_available = available.get(archive_name, {})
+            basename_counts = Counter(PurePosixPath(name).name for name in archive_available)
+            recovered_available = dict(archive_available)
+            for name, path in archive_available.items():
+                basename = PurePosixPath(name).name
+                if basename_counts[basename] == 1:
+                    recovered_available.setdefault(basename, path)
+
+            for pair in sorted(pairs, key=lambda pair: pair.atlas):
+                atlas_data = atlases[pair.atlas]
+                pages = parse_atlas(atlas_data).pages
+                label = recovered_label(pair.atlas, pages, used, archive_name)
+                atlas_path = f"{label}.atlas"
+                pair_available = dict(recovered_available)
+                pair_available[atlas_path] = raw_paths[pair.atlas]
+                if pair.status == "unique" and pair.skeleton:
+                    pair_available[f"{label}.skel"] = raw_paths[pair.skeleton]
+                bundle = build_spine_bundle(
+                    self.store, atlas_path, atlas_data, pair_available,
+                )
+                animations.append({
+                    "schema_version": 1,
+                    "id": label,
+                    "type": "spine",
+                    "status": "complete" if pair.status == "unique" and not bundle.missing
+                              else "incomplete",
+                    "files": list(bundle.files),
+                    "source": {
+                        "archive": archive_name,
+                        "atlas": pair.atlas,
+                        "skeleton": pair.skeleton,
+                    },
+                    "evidence": {
+                        "regions": list(pair.evidence),
+                        "candidates": list(pair.candidates),
+                    },
+                    "missing": list(bundle.missing),
+                })
+        self.spine_recovery = {"counts": dict(pair_counts), "pairs": pair_reports}
         return animations
 
     def run(self, source_path: Path) -> list[EntryRecord]:
@@ -291,6 +307,7 @@ class ExtractionPipeline:
                     ).hexdigest()
                 record.curated_sha256 = curated_digests[record.curated_path]
         available = {}
+        available_by_archive: dict[str, dict[str, Path]] = {}
         for item in extracted:
             resolved = resolver.resolve(item.entry.signature)
             if resolved.path:
@@ -300,7 +317,11 @@ class ExtractionPipeline:
                     ResourceKind.PNG, ResourceKind.KTX1, ResourceKind.KTX2, ResourceKind.DDS,
                 } else item.raw_path
                 if output:
-                    available[resolved.path] = self.store.path(output)
+                    output_path = self.store.path(output)
+                    available[resolved.path] = output_path
+                    available_by_archive.setdefault(item.archive.relative_name, {})[
+                        resolved.path
+                    ] = output_path
         reserved = set()
         for item in extracted:
             if item.kind != ResourceKind.ATLAS:
@@ -315,7 +336,7 @@ class ExtractionPipeline:
             reserved.add(str(PurePosixPath(bundle.directory).relative_to("curated/spine")))
             if bundle.missing:
                 self.spine_issues.append({"atlas": resolved.path, "missing": bundle.missing})
-        animations = self._recover_spine(extracted, resolver, available, reserved)
+        animations = self._recover_spine(extracted, resolver, available_by_archive, reserved)
         ordered = [records[key] for key in sorted(records)]
         self.store.write_jsonl("manifest/entries.jsonl", [r.to_dict() for r in ordered])
         self.store.write_jsonl("manifest/animations.jsonl", animations)

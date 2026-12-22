@@ -2,6 +2,7 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import sys
 
 from bwp_extractor.media import MediaPipeline
 from bwp_extractor.pipeline import ExtractionPipeline
@@ -41,7 +42,11 @@ def main(argv=None) -> int:
         print(json.dumps(summary, ensure_ascii=False))
         return 1 if issues or any(r.status != "success" for r in records) else 0
     if args.command == "media":
-        records = MediaPipeline(args.output, args.ffmpeg).run(args.input)
+        try:
+            records = MediaPipeline(args.output, args.ffmpeg).run(args.input)
+        except (OSError, ValueError) as error:
+            print(f"media: {error}", file=sys.stderr)
+            return 1
         return 1 if any(record.status != "complete" for record in records) else 0
     pipeline = ExtractionPipeline(args.output, args.names, args.patch)
     records = pipeline.run(args.input)

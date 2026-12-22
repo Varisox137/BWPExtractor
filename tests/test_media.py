@@ -2,6 +2,8 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from bwp_extractor.media import MediaPipeline, media_output
 
 
@@ -184,3 +186,152 @@ def test_output_store_path_failure_does_not_stop_batch(tmp_path: Path, monkeypat
     assert (output / "converted/video/b.webm").is_file()
     report = json.loads((output / "reports/media.json").read_text(encoding="utf-8"))
     assert report == {"status": {"conversion_failed": 1, "complete": 1}}
+
+
+def media_source(tmp_path: Path) -> Path:
+    source = tmp_path / "in"
+    source.mkdir(exist_ok=True)
+    (source / "a.h264.usm").write_bytes(b"h264")
+    return source
+
+
+def conversion_count(calls: list[list[str]]) -> int:
+    return sum("-i" in command and command[-1] != "-" for command in calls)
+
+
+def test_tampered_media_output_is_rebuilt(tmp_path: Path, monkeypatch):
+    source = media_source(tmp_path)
+    output = tmp_path / "out"
+    calls = []
+    monkeypatch.setattr("bwp_extractor.media.subprocess.run", successful_ffmpeg(calls))
+    pipeline = MediaPipeline(output, ffmpeg="fake-ffmpeg")
+    pipeline.run(source)
+    target = output / "converted/video/a.mp4"
+    target.write_bytes(b"tampered")
+
+    record = pipeline.run(source)[0]
+
+    assert conversion_count(calls) == 2
+    assert target.read_bytes() == b"\x00\x00\x00\x18ftypisom"
+    assert record.output_sha256 == hashlib.sha256(target.read_bytes()).hexdigest()
+
+
+def test_media_converter_version_change_invalidates_cache(tmp_path: Path, monkeypatch):
+    source = media_source(tmp_path)
+    calls = []
+    monkeypatch.setattr("bwp_extractor.media.subprocess.run", successful_ffmpeg(calls))
+    pipeline = MediaPipeline(tmp_path / "out", ffmpeg="fake-ffmpeg")
+    pipeline.run(source)
+
+    monkeypatch.setattr(MediaPipeline, "VERSION", "media-v2")
+    pipeline.run(source)
+
+    assert conversion_count(calls) == 2
+
+
+def test_ffmpeg_path_change_invalidates_cache(tmp_path: Path, monkeypatch):
+    source = media_source(tmp_path)
+    output = tmp_path / "out"
+    calls = []
+    monkeypatch.setattr("bwp_extractor.media.subprocess.run", successful_ffmpeg(calls))
+    MediaPipeline(output, ffmpeg="first-ffmpeg").run(source)
+
+    MediaPipeline(output, ffmpeg="second-ffmpeg").run(source)
+
+    assert conversion_count(calls) == 2
+
+
+def test_ffmpeg_version_change_invalidates_cache(tmp_path: Path, monkeypatch):
+    source = media_source(tmp_path)
+    output = tmp_path / "out"
+    calls = []
+    state = {"version": "ffmpeg version 1"}
+    run = successful_ffmpeg(calls)
+
+    def versioned_ffmpeg(command, **kwargs):
+        if "-version" in command:
+            return fake_result(stdout=state["version"])
+        return run(command, **kwargs)
+
+    monkeypatch.setattr("bwp_extractor.media.subprocess.run", versioned_ffmpeg)
+    pipeline = MediaPipeline(output, ffmpeg="fake-ffmpeg")
+    pipeline.run(source)
+    state["version"] = "ffmpeg version 2"
+
+    pipeline.run(source)
+
+    assert conversion_count(calls) == 2
+
+
+def test_old_media_manifest_without_identity_is_rebuilt(tmp_path: Path, monkeypatch):
+    source = media_source(tmp_path)
+    output = tmp_path / "out"
+    calls = []
+    monkeypatch.setattr("bwp_extractor.media.subprocess.run", successful_ffmpeg(calls))
+    pipeline = MediaPipeline(output, ffmpeg="fake-ffmpeg")
+    pipeline.run(source)
+    manifest = output / "manifest/media.jsonl"
+    old = json.loads(manifest.read_text(encoding="utf-8"))
+    for field in ("converter_version", "ffmpeg_path", "ffmpeg_version", "output_sha256"):
+        old.pop(field, None)
+    manifest.write_text(json.dumps(old) + "\n", encoding="utf-8")
+
+    pipeline.run(source)
+
+    assert conversion_count(calls) == 2
+
+
+def test_media_manifest_records_tool_and_output_identity(tmp_path: Path, monkeypatch):
+    source = media_source(tmp_path)
+    output = tmp_path / "out"
+    monkeypatch.setattr("bwp_extractor.media.subprocess.run", successful_ffmpeg([]))
+
+    record = MediaPipeline(output, ffmpeg="fake-ffmpeg").run(source)[0]
+
+    row = json.loads((output / "manifest/media.jsonl").read_text(encoding="utf-8"))
+    expected_output_hash = hashlib.sha256(b"\x00\x00\x00\x18ftypisom").hexdigest()
+    assert row["converter_version"] == MediaPipeline.VERSION
+    assert row["ffmpeg_path"] == "fake-ffmpeg"
+    assert row["ffmpeg_version"] == "ffmpeg test"
+    assert row["output_sha256"] == expected_output_hash
+    assert record.output_sha256 == expected_output_hash
+
+
+@pytest.mark.parametrize("cached_line", ["[]", "null", "123"])
+def test_non_object_media_cache_line_is_a_miss(tmp_path: Path, monkeypatch, cached_line: str):
+    source = media_source(tmp_path)
+    output = tmp_path / "out"
+    manifest = output / "manifest/media.jsonl"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(cached_line + "\n", encoding="utf-8")
+    monkeypatch.setattr("bwp_extractor.media.subprocess.run", successful_ffmpeg([]))
+
+    records = MediaPipeline(output, ffmpeg="fake-ffmpeg").run(source)
+
+    assert [record.status for record in records] == ["complete"]
+
+
+@pytest.mark.parametrize("source_name", ["missing", "wrong.txt"])
+def test_invalid_media_input_fails_without_success_report(tmp_path: Path, source_name: str):
+    source = tmp_path / source_name
+    if source_name == "wrong.txt":
+        source.write_bytes(b"not a video")
+    output = tmp_path / "out"
+
+    with pytest.raises((FileNotFoundError, ValueError)):
+        MediaPipeline(output, ffmpeg="fake-ffmpeg").run(source)
+
+    assert not (output / "reports/media.json").exists()
+    assert not (output / "manifest/media.jsonl").exists()
+
+
+def test_container_validation_reads_only_header(tmp_path: Path, monkeypatch):
+    target = tmp_path / "video.mp4"
+    target.write_bytes(b"\x00\x00\x00\x18ftypisom" + bytes(128))
+
+    def fail_read_bytes(self):
+        raise AssertionError("container validation read the entire file")
+
+    monkeypatch.setattr(Path, "read_bytes", fail_read_bytes)
+
+    MediaPipeline._validate_container(target, "h264")

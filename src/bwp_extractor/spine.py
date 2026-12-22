@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from hashlib import sha256
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
@@ -145,11 +146,15 @@ def _recovered_label_conflicts(label: str, used: set[str]) -> bool:
     return False
 
 
-def recovered_label(atlas_signature: str, pages: tuple[str, ...], used: set[str]) -> str:
+def recovered_label(atlas_signature: str, pages: tuple[str, ...], used: set[str],
+                    archive: str | None = None) -> str:
     base = PurePosixPath(pages[0].replace("\\", "/")).stem if pages else atlas_signature
     label = base
     if _recovered_label_conflicts(label, used):
         label = f"{base}_{atlas_signature}"
+    if _recovered_label_conflicts(label, used) and archive is not None:
+        archive_tag = sha256(archive.encode("utf-8")).hexdigest()
+        label = f"{base}_{atlas_signature}_{archive_tag}"
     safe = NameResolver.safe(label)
     if safe is None:
         raise ValueError(f"Invalid recovered Spine label: {label}")

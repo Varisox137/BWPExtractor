@@ -346,3 +346,19 @@ def test_media_command_returns_failure_for_incomplete_records(
     assert main([
         "media", str(tmp_path / "input"), "--output", str(tmp_path / "output"),
     ]) == 1
+
+
+@pytest.mark.parametrize("source_name", ["missing", "wrong.txt"])
+def test_media_command_rejects_invalid_input(
+    tmp_path: Path, capsys, source_name: str,
+):
+    source = tmp_path / source_name
+    if source_name == "wrong.txt":
+        source.write_bytes(b"not a video")
+    output = tmp_path / "output"
+
+    assert main(["media", str(source), "--output", str(output)]) == 1
+
+    assert source_name in capsys.readouterr().err
+    assert not (output / "reports/media.json").exists()
+    assert not (output / "manifest/media.jsonl").exists()

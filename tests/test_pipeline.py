@@ -1,10 +1,13 @@
+import gc
 import json
 from pathlib import Path
 import struct
+import sys
 import zlib
 
 import pytest
 
+from bwp_extractor import pipeline as pipeline_module
 from bwp_extractor.pipeline import ExtractionPipeline
 from test_spine import atlas, skeleton
 from test_textures import make_png
@@ -448,3 +451,118 @@ def test_unavailable_ktx_tool_does_not_reuse_cached_output(tmp_path: Path, monke
 
     assert record.status == "conversion_failed"
     assert record.converted_path is None
+
+
+def test_spine_recovery_isolates_same_region_token_by_archive(tmp_path: Path):
+    source = tmp_path / "in"
+    source.mkdir()
+    entries = [(1, atlas("shared")), (2, skeleton("shared"))]
+    (source / "a.npk").write_bytes(npk_with(entries))
+    (source / "b.npk").write_bytes(npk_with([
+        (3, atlas("shared")), (4, skeleton("shared")),
+    ]))
+    output = tmp_path / "out"
+    pipeline = ExtractionPipeline(output)
+
+    pipeline.run(source)
+
+    assert pipeline.spine_recovery["counts"] == {"unique": 2}
+    assert [pair["archive"] for pair in pipeline.spine_recovery["pairs"]] == [
+        "a.npk", "b.npk",
+    ]
+    animations = read_animations(output)
+    assert [animation["source"]["archive"] for animation in animations] == [
+        "a.npk", "b.npk",
+    ]
+    assert [animation["status"] for animation in animations] == ["incomplete", "incomplete"]
+
+
+def test_spine_recovery_keeps_same_signature_archives_separate(tmp_path: Path):
+    source = tmp_path / "in"
+    source.mkdir()
+    first_skeleton = skeleton("shared") + b"first"
+    second_skeleton = skeleton("shared") + b"second"
+    (source / "a.npk").write_bytes(npk_with([
+        (1, atlas("shared")), (2, first_skeleton),
+    ]))
+    (source / "b.npk").write_bytes(npk_with([
+        (1, atlas("shared")), (2, second_skeleton),
+    ]))
+    output = tmp_path / "out"
+    pipeline = ExtractionPipeline(output)
+
+    pipeline.run(source)
+
+    animations = read_animations(output)
+    assert len(animations) == 2
+    assert len({animation["id"] for animation in animations}) == 2
+    assert pipeline.spine_recovery["counts"] == {"unique": 2}
+    for animation, expected_archive, expected_skeleton in zip(
+        animations, ["a.npk", "b.npk"], [first_skeleton, second_skeleton], strict=True,
+    ):
+        assert animation["source"] == {
+            "archive": expected_archive, "atlas": "00000001", "skeleton": "00000002",
+        }
+        skeleton_path = next(path for path in animation["files"] if path.endswith(".skel"))
+        assert (output / skeleton_path).read_bytes() == expected_skeleton
+
+
+def test_spine_recovery_does_not_use_texture_from_another_archive(tmp_path: Path):
+    source = tmp_path / "in"
+    source.mkdir()
+    entries = [(1, atlas("shared")), (2, skeleton("shared"))]
+    (source / "a.npk").write_bytes(npk_with(entries))
+    (source / "b.npk").write_bytes(npk_with([*entries, (3, make_png())]))
+    names = tmp_path / "names.json"
+    names.write_text('{"00000003":"page.png"}', encoding="utf-8")
+    output = tmp_path / "out"
+
+    ExtractionPipeline(output, names).run(source)
+
+    animations = read_animations(output)
+    first, second = animations
+    assert first["source"]["archive"] == "a.npk"
+    assert first["status"] == "incomplete"
+    assert first["missing"] == ["page.png"]
+    assert not any(path.endswith(".png") for path in first["files"])
+    assert second["source"]["archive"] == "b.npk"
+    assert second["status"] == "complete"
+    assert any(path.endswith("/page.png") for path in second["files"])
+
+
+def test_spine_recovery_releases_noncandidate_bytes_before_pairing(
+    tmp_path: Path, monkeypatch,
+):
+    source = tmp_path / "sample.npk"
+    source.write_bytes(npk_with([
+        (1, atlas("unique_part")),
+        (2, skeleton("unique_part")),
+        (3, b"unrelated text"),
+    ]))
+    tracked = {}
+    original_read_bytes = Path.read_bytes
+
+    def read_tracked_bytes(self):
+        data = original_read_bytes(self)
+        if self.parent.name == "sample.npk" and self.parent.parent.name == "raw":
+            tracked[self.stem] = data
+        return data
+
+    original_recover = pipeline_module.recover_spine_pairs
+    observed = {}
+
+    def observe_live_bytes(atlases, skeletons):
+        gc.collect()
+        observed["atlas"] = sys.getrefcount(tracked["00000001"]) > 2
+        observed["skeleton"] = sys.getrefcount(tracked["00000002"]) > 2
+        observed["unrelated"] = sys.getrefcount(tracked["00000003"]) > 2
+        return original_recover(atlases, skeletons)
+
+    monkeypatch.setattr(Path, "read_bytes", read_tracked_bytes)
+    monkeypatch.setattr(pipeline_module, "recover_spine_pairs", observe_live_bytes)
+    pipeline = ExtractionPipeline(tmp_path / "out")
+
+    pipeline.run(source)
+
+    assert pipeline.spine_recovery["counts"] == {"unique": 1}
+    assert observed == {"atlas": True, "skeleton": True, "unrelated": False}
