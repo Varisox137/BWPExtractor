@@ -26,7 +26,7 @@ uv run bwp-extractor spine-match EXTRACT_OUTPUT \
   --atlas 001bc587 --output output/spine-match --select d41f1db8
 ```
 
-`EXTRACT_OUTPUT` 是已经包含 `manifest/entries.jsonl`、raw atlas 和 converted PNG 的目录。实验首先使用 `output/animation-spine-hero1` 和 atlas 签名 `001bc587`（资源标签 `17709`）。`d41f1db8` 只是当前几何评分最高的真实候选，必须经渲染验证，不预设为正确答案。
+`EXTRACT_OUTPUT` 是已经包含 `manifest/entries.jsonl`、raw atlas 和 converted PNG 的目录。实验首先使用 `output/animation-spine-hero1_<时间戳>` 和 atlas 签名 `001bc587`（资源标签 `17709`）。`d41f1db8` 只是当前几何评分最高的真实候选，必须经渲染验证，不预设为正确答案。
 
 ## 匹配范围与算法
 
@@ -77,7 +77,19 @@ uv run bwp-extractor spine-match EXTRACT_OUTPUT \
 4. 使用 `SpineViewerCLI export -f Png -a born` 导出实际渲染帧，读取图片检查人物、贴图、裁切和透明度。
 5. 若渲染错误，记录候选不成立，不修改报告掩盖失败；若正确，记录第一个完整 Spine 恢复样本。
 
-同时补跑 `Documents/res/spine.npk` 到 `output/animation-spine/`。此前缺少该目录只是因为它不在 hero1/2/3 验收范围，并非被代码排除；本次只验证其现有提取和恢复报告能生成，不扩大自动贴图匹配范围。
+同时补跑 `Documents/res/spine.npk` 到带开始时刻的 `output/animation-spine_<时间戳>/`。此前缺少该目录只是因为它不在 hero1/2/3 验收范围，并非被代码排除；本次只验证其现有提取和恢复报告能生成，不扩大自动贴图匹配范围。
+
+## 批量工作流与旧副本清理
+
+新增 `scripts/extract_all.py`，把此前一次性的 NPK 逐包运行与媒体转换整理为可复用命令。以 g97 为来源基准时：
+
+- 所有 NPK 输出目录都以开始时刻结尾。Spine 相关包使用 `animation-spine_<时间戳>`、`animation-spine-hero1/2/3_<时间戳>` 和 `animation-scenerio_<时间戳>`；其他包保留“相对路径下划线连接 + 开始时刻”。重复运行需要显式去重时才清理旧副本。
+- 没有 `converted/` 的目录仍改为点开头。
+- 媒体统一输出到 `animation-media_<开始时刻>`，批量汇总记录每包开始时刻、最终目录和退出状态。
+
+脚本提供显式 `--cleanup-duplicates`。只有在新提取已经生成清单和报告、旧新来源 SHA-256 一致且 `raw/`、`converted/` 文件集合一致时，才删除旧目录；任一条件不满足都保留并报告。清理在新提取之后执行，绝不因新输入缺失或包级错误而删除旧结果。已知 hero3 的单条目 corrupt 不妨碍其余有效结果的去重，但整个工作流仍返回非零。
+
+本轮已在主输出中核实并删除五份旧副本：hero1/2/3、spine 和 scenerio 的旧路径+时间目录与新 animation 目录来源及文件集合完全一致；其他旧目录不动。本轮不重复执行耗时完整 52 包工作流，改用合成数据验证脚本行为。
 
 ## 测试
 
@@ -100,4 +112,4 @@ uv run bwp-extractor spine-match EXTRACT_OUTPUT \
 - 真实 `17709` 候选报告与缩略图生成。
 - 明确记录 `d41f1db8` 或其他最终候选的验证结果。
 - 只有实际 SpineViewer 查询和导出均成功、渲染图片经检查合理时，才报告第一个完整 Spine 样本恢复成功。
-- `output/animation-spine/` 已生成并核对报告；未进行匹配的资源仍保持原有 incomplete/unresolved 口径。
+- `output/animation-spine_<时间戳>/` 已生成并核对报告；未进行匹配的资源仍保持原有 incomplete/unresolved 口径。

@@ -44,6 +44,15 @@ uv run bwp-extractor media E:/yysbwp_data/com.netease.yysbwp/files/netease/g97 -
 
 `.h264.usm` 输出 MP4，`.vp9.usm` 输出 WebM。转换只选择首个视频流并以 `-c copy` 原样复制，不重编码；VP9 通过 bitstream filter 拆分混合 superframe 后封装，音频和其他视频流不进入成品。`vo9` 等其他编码标记记为 `unsupported`。
 
+完整批处理会逐包提取 NPK，随后转换 USM：
+
+```bash
+uv run python scripts/extract_all.py E:/yysbwp_data/com.netease.yysbwp/files/netease/g97 \
+  --output output/full --cleanup-duplicates
+```
+
+所有 NPK 和媒体的 `animation-*` 输出目录都带 `_YYYYMMDD_HHMMSS` 开始时刻；其他 NPK 使用来源相对路径下划线连接并追加同一时刻。没有 `converted/` 的目录改为点开头。`batch-summary.json` 记录来源、最终目录、退出状态、开始时刻和已删除副本。`--cleanup-duplicates` 只在新提取已有有效报告、旧新来源 SHA-256 相同且 `raw/`、`converted/` 文件集合相同才删除旧目录；缺清单、包级错误或文件不一致都会保留。
+
 可用 `--names names.json` 提供名称映射。文件为 JSON 对象，键是 8 位十六进制条目签名，值是相对资源路径，例如：
 
 ```json
@@ -51,6 +60,17 @@ uv run bwp-extractor media E:/yysbwp_data/com.netease.yysbwp/files/netease/g97 -
 ```
 
 名称解析优先使用显式映射和从已解码文本发现的候选路径。未命中项保留稳定的哈希文件名，`name_status` 标为 `unresolved`，不伪造名称，也不视为提取失败。存在基础包和补丁包时，可按从低到高优先级重复传入 `--patch 包相对路径`；重复与冲突会记录在报告中。
+
+`spine-match` 在现有 extract 输出中按几何信息筛选单区域贴图：
+
+```bash
+uv run bwp-extractor spine-match output/animation-spine-hero1_20261222_041656 \
+  --atlas 001bc587 --output output/spine-match
+uv run bwp-extractor spine-match output/animation-spine-hero1_20261222_041656 \
+  --atlas 001bc587 --output output/spine-match --select d41f1db8
+```
+
+第一版仅支持单页面、单区域、未旋转、`size == orig` 且 offset 为零的 atlas。只有唯一 alpha bbox 与 atlas `xy/size` 完全相等的候选才自动生成 `manifest/names.json`；近似匹配仅生成 `reports/spine-image-match.json` 和前 12 项缩略图 `reports/spine-image-match.png`。`--select` 表示人工确认，不改变算法证据；随后将该 names.json 传给 `extract --names` 并检查动画清单，必要时用 SpineViewer 验证实际渲染。
 
 ## 输出
 
@@ -85,7 +105,11 @@ uv run bwp-extractor media E:/yysbwp_data/com.netease.yysbwp/files/netease/g97 -
 
 `spine_hero1` 的 760/760 项与 `spine_hero2` 的 1107/1107 项均成功。`spine_hero3` 为 921 项成功、1 项失败：签名 `a02fb7d2` 的 1495 字节条目使用未确认的编码，手机与桌面包中的字节完全一致，继续保留失败报告，不生成伪成品，因此第三条 extract 命令按预期返回 1。
 
-三个包的唯一 atlas/skeleton 配对分别为 214、363、277，总计 854，且无重复 skeleton 认领；另有 67 个歧义组。921 条恢复动画清单全部为 `incomplete`，因为缺少可靠页面贴图关联。854 是唯一配对数，不是完整动画数。这些真实包没有可用的可靠名称映射，相关条目均保持 `unresolved`。用户已接受上述未知编码与语义分组限制作为当前交付边界；后续取得可靠映射时可再增强名称解析和分组。
+三个包的唯一 atlas/skeleton 配对分别为 214、363、277，总计 854，且无重复 skeleton 认领；另有 67 个歧义组。921 条恢复动画清单全部为 `incomplete`，因为缺少可靠页面贴图关联。854 是唯一配对数，不是完整动画数。`spine.npk` 的 3812 项全部成功，948 个唯一配对；`scenerio.npk` 的 1575 项全部成功，239 个唯一配对。上述未匹配贴图的条目均保持 `incomplete` 和 `unresolved`。
+
+小规模贴图实验中，`17709` 的首选候选 `d41f1db8` 得分 5，次优为 34。人工确认后生成的资源组包含 atlas、skel 和 PNG，动画清单为 `complete`；SpineViewer 查询到 `born` 动画（1.1 秒），实际 PNG 导出和贴图检查通过。这证明一个完整 Spine 样本已恢复，但不代表其他近似候选可以自动接受。
+
+其他真实包没有可用的可靠名称映射，相关条目均保持 `unresolved`。用户已接受未知编码与语义分组限制作为当前交付边界；后续取得可靠映射时可再增强名称解析和分组。
 
 ## 测试
 
