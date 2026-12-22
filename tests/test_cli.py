@@ -399,3 +399,49 @@ def test_spine_match_command_reports_errors(tmp_path: Path, monkeypatch, capsys)
         "--output", str(tmp_path / "out"),
     ]) == 1
     assert "Unsupported atlas geometry" in capsys.readouterr().err
+
+
+def test_spine_match_batch_command_forwards_arguments(tmp_path: Path, monkeypatch):
+    from bwp_extractor.spine_batch import SpineMatchBatch
+
+    captured = {}
+
+    def run(self):
+        captured.update(root=self.extract_root, output=self.store.root)
+        return {"counts": {"error": 0}}
+
+    monkeypatch.setattr(SpineMatchBatch, "run", run)
+
+    assert main([
+        "spine-match-batch", str(tmp_path / "extract"),
+        "--output", str(tmp_path / "out"),
+    ]) == 0
+    assert captured == {
+        "root": tmp_path / "extract", "output": (tmp_path / "out").resolve(),
+    }
+
+
+def test_spine_match_batch_command_returns_error_status(tmp_path: Path, monkeypatch):
+    from bwp_extractor.spine_batch import SpineMatchBatch
+
+    monkeypatch.setattr(SpineMatchBatch, "run", lambda self: {"counts": {"error": 2}})
+
+    assert main([
+        "spine-match-batch", str(tmp_path / "extract"),
+        "--output", str(tmp_path / "out"),
+    ]) == 1
+
+
+def test_spine_match_batch_command_reports_errors(tmp_path: Path, monkeypatch, capsys):
+    from bwp_extractor.spine_batch import SpineMatchBatch
+
+    def fail(self):
+        raise ValueError("invalid batch")
+
+    monkeypatch.setattr(SpineMatchBatch, "run", fail)
+
+    assert main([
+        "spine-match-batch", str(tmp_path / "extract"),
+        "--output", str(tmp_path / "out"),
+    ]) == 1
+    assert "invalid batch" in capsys.readouterr().err
