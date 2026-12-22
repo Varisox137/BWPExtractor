@@ -174,6 +174,54 @@ def test_verify_missing_resource_writes_report(tmp_path: Path, monkeypatch):
     assert (output / "reports/verify.json").is_file()
 
 
+def test_verify_known_corrupt_entry_is_allowed(tmp_path: Path, monkeypatch):
+    batch = make_batch(tmp_path, exact=[("aaaaaaaa", "aaa00001")])
+
+    def known_corrupt_tools(command, **kwargs):
+        result = fake_spine_tools(command, **kwargs)
+        if command[:3] == ["uv", "run", "bwp-extractor"]:
+            output = Path(command[command.index("--output") + 1])
+            report = output / "reports/run.json"
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text(json.dumps({
+                "failures": [{"signature": "a02fb7d2", "status": "corrupt"}],
+                "archive_issues": [],
+            }), encoding="utf-8")
+            return SimpleNamespace(returncode=1)
+        return result
+
+    monkeypatch.setattr("bwp_extractor.spine_verify.subprocess.run", known_corrupt_tools)
+    result = SpineVerifier(batch, tmp_path / "sample.npk", tmp_path / "verify",
+                           viewer=tmp_path / "viewer.exe").run()
+
+    assert result["exported"] == 1
+    assert result["error"] == 0
+    assert "a02fb7d2" in json.dumps(result["warnings"])
+
+
+def test_verify_other_corrupt_entry_is_not_allowed(tmp_path: Path, monkeypatch):
+    batch = make_batch(tmp_path, exact=[("aaaaaaaa", "aaa00001")])
+
+    def other_corrupt_tools(command, **kwargs):
+        result = fake_spine_tools(command, **kwargs)
+        if command[:3] == ["uv", "run", "bwp-extractor"]:
+            output = Path(command[command.index("--output") + 1])
+            report = output / "reports/run.json"
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text(json.dumps({
+                "failures": [{"signature": "deadbeef", "status": "corrupt"}],
+                "archive_issues": [],
+            }), encoding="utf-8")
+            return SimpleNamespace(returncode=1)
+        return result
+
+    monkeypatch.setattr("bwp_extractor.spine_verify.subprocess.run", other_corrupt_tools)
+    result = SpineVerifier(batch, tmp_path / "sample.npk", tmp_path / "verify",
+                           viewer=tmp_path / "viewer.exe").run()
+
+    assert result["error"] == 1
+
+
 def test_verify_output_directory_protection_and_reuse(tmp_path: Path, monkeypatch):
     batch = make_batch(tmp_path, exact=[("aaaaaaaa", "aaa00001")])
     output = tmp_path / "verify"

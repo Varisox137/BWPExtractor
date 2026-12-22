@@ -73,6 +73,26 @@ class SpineVerifier:
             raise ValueError(f"Invalid animation resource: {relative}")
         return target
 
+    def _extract_error(self, returncode: int) -> str | None:
+        if returncode == 0:
+            return None
+        try:
+            report = json.loads((self.output / "reports/run.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return f"Extract failed: {returncode}"
+        failures = report.get("failures")
+        if (failures and not report.get("archive_issues") and not report.get("patch_issues")
+                and all(isinstance(failure, dict)
+                        and failure.get("signature") == "a02fb7d2"
+                        and failure.get("status") == "corrupt"
+                        for failure in failures)):
+            self.warnings.append({
+                "archive": self._archive,
+                "error": "Known corrupt entry a02fb7d2 skipped",
+            })
+            return None
+        return f"Extract failed: {returncode}"
+
     def _verify_item(self, pair: dict, used: set[str]) -> dict:
         atlas = pair["atlas"]
         selected = pair.get("selected")
@@ -177,7 +197,7 @@ class SpineVerifier:
             {"signature": signature, "count": count}
             for signature, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
         ]
-        self.warnings = warnings
+        self.warnings.extend(warnings)
         return result
 
     def _write_contact_sheet(self, archive: str, items: list[dict]) -> None:
@@ -225,7 +245,7 @@ class SpineVerifier:
                 "uv", "run", "bwp-extractor", "extract", str(self.npk),
                 "--output", str(self.output),
             ])
-            extract_error = None if extracted.returncode == 0 else f"Extract failed: {extracted.returncode}"
+            extract_error = self._extract_error(extracted.returncode)
         except Exception as exc:
             extract_error = f"{type(exc).__name__}: {exc}"
         if extract_error:
