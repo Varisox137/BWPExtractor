@@ -43,9 +43,9 @@ uv run bwp-extractor spine-match EXTRACT_OUTPUT \
 
 1. 从 entries 清单定位 atlas raw 文件及当前 archive 的 converted PNG，避免跨包混选。
 2. 按 atlas 页面 `size` 过滤不同尺寸的 PNG。
-3. 读取候选 PNG 尺寸和 alpha bbox，不保留整张 decoded 图片在内存中。
+3. 逐张读取候选 PNG 尺寸和 alpha bbox，不同时保留所有候选的 decoded 图片。
 4. 分别计算 bbox 起点、宽高与 atlas `xy/size` 的绝对误差，形成可解释的总分；同时记录各分项，禁止只用不透明的综合“相似度”。
-5. 按总分、bbox 明细和签名稳定排序，输出全部有效候选或指定数量候选。
+5. 按总分、bbox 明细和签名稳定排序；JSON 报告记录全部有效候选，缩略图索引固定展示前 12 项。
 
 只有满足以下全部条件才自动接受：
 
