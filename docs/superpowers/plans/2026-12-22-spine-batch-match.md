@@ -1,6 +1,6 @@
 # Spine Batch Match Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 实现按 NPK 隔离的单区域贴图批量扫描、命中率汇总和 exact 合并映射。
 
@@ -32,7 +32,7 @@
 - Produces: `SpineMatchBatch(extract_root: Path, output: Path).run() -> dict`。
 - Produces: `reports/summary.json` 和无错误时的 `manifest/names.json`。
 
-- [ ] **Step 1: 写分类、计数和合并映射失败测试**
+- [x] **Step 1: 写分类、计数和合并映射失败测试**
 
 用真实 atlas/PNG 和最小报告构造 exact、needs_review、unmatched、unsupported、skipped。先实现以下辅助函数：
 
@@ -121,7 +121,7 @@ def test_batch_counts_and_combines_only_exact(tmp_path: Path):
 
 辅助函数必须生成单区域 atlas、对应 entries/pairs 和真实 PNG；不存在的 PNG 不写入 entries，因此 c 为 unmatched。检查各 atlas 子目录报告均存在。
 
-- [ ] **Step 2: 写异常、空 eligible 和 archive 隔离测试**
+- [x] **Step 2: 写异常、空 eligible 和 archive 隔离测试**
 
 覆盖：
 
@@ -153,12 +153,12 @@ def test_empty_eligible_has_zero_rate_and_removes_stale_mapping(tmp_path: Path):
 
 另测缺 manifest/report 和 pairs 含两个 archive 时抛出 ValueError，且不写 summary。
 
-- [ ] **Step 3: 运行测试确认先失败**
+- [x] **Step 3: 运行测试确认先失败**
 
 Run: `uv run pytest -q tests/test_spine_batch.py`
 Expected: FAIL，提示 `bwp_extractor.spine_batch` 不存在。
 
-- [ ] **Step 4: 实现预校验与逐项调度**
+- [x] **Step 4: 实现预校验与逐项调度**
 
 `run()` 先验证 extract_root、entries.jsonl 和 reports/run.json，再验证所有 pair 只有一个 archive。逐项执行：
 
@@ -178,7 +178,7 @@ else:
 
 任何单 atlas OSError/ValueError 都记为 error 并继续；每项保留 atlas、status、selected、skeleton 和 error。skipped 的 error 字段保存原 pair.status。
 
-- [ ] **Step 5: 实现汇总和合并映射**
+- [x] **Step 5: 实现汇总和合并映射**
 
 汇总字段固定为：
 
@@ -195,14 +195,14 @@ else:
 
 先写 summary。只有 `counts["error"] == 0` 时才更新合并映射：收集所有 `status == "exact"` 的 `selected: page`，无 exact 时删除旧文件；有 error 时保留旧文件且不改写。
 
-- [ ] **Step 6: 注册 CLI 并跑相关测试**
+- [x] **Step 6: 注册 CLI 并跑相关测试**
 
 新增 `spine-match-batch INPUT --output DIR`，捕获 OSError/ValueError 返回 1；正常汇总后 counts.error 非零返回 1，否则返回 0。测试参数转发、error 状态和退出码。
 
 Run: `uv run pytest -q tests/test_spine_batch.py tests/test_cli.py`
 Expected: PASS，既有命令无回归。
 
-- [ ] **Step 7: 提交实现**
+- [x] **Step 7: 提交实现**
 
 ```bash
 git add src/bwp_extractor/spine_batch.py src/bwp_extractor/cli.py tests/test_spine_batch.py tests/test_cli.py
@@ -218,7 +218,7 @@ git push
 - Modify: `README.md`
 - Modify: `docs/superpowers/plans/2026-12-22-spine-batch-match.md`
 
-- [ ] **Step 1: 分别扫描五个真实输出**
+- [x] **Step 1: 分别扫描五个真实输出**
 
 ```bash
 uv run bwp-extractor spine-match-batch output/animation-spine-hero1_20261222_041656 --output output/spine-batch-hero1
@@ -230,15 +230,15 @@ uv run bwp-extractor spine-match-batch output/animation-scenerio_20261222_140144
 
 记录每条命令退出码和耗时。eligible 必须分别为 41、93、67、100、18，总计 319；不得出现 error。
 
-- [ ] **Step 2: 核对汇总与合并映射**
+- [x] **Step 2: 核对汇总与合并映射**
 
 用 Python 逐项断言：五份 summary 的分类计数和 eligible 一致；exact_rate 分母正确；合并 names.json 仅来自对应 archive 的 exact 项；没有 exact 时不存在合并映射；所有报告和缩略图均位于指定输出目录。记录实际 exact、needs_review、unmatched 和总耗时，不把 exact 数写成完整动画数。
 
-- [ ] **Step 3: 更新 README 与计划**
+- [x] **Step 3: 更新 README 与计划**
 
 增加 spine-match-batch 用法、输出结构、eligible/exact_rate 定义、错误语义和五包实际统计。说明批量只生成候选和映射，完整动画仍需 extract 与 SpineViewer 验证。
 
-- [ ] **Step 4: 全量验收并提交**
+- [x] **Step 4: 全量验收并提交**
 
 运行 `uv run pytest -q`、`git diff --check` 和 `git status --short`，确认 output/.tools 未入库，然后：
 
@@ -247,3 +247,13 @@ git add README.md docs/superpowers/plans/2026-12-22-spine-batch-match.md
 git commit -m "docs: 记录单区域批量匹配验收"
 git push
 ```
+
+
+## 实际验收记录
+
+- 全量自动化测试：208 passed。
+- 五包 eligible：41 / 93 / 67 / 100 / 18，总计 319。
+- 五包 exact：2 / 5 / 19 / 22 / 3，总计 51，整体 exact_rate 约 15.99%；error 均为 0。
+- 五包耗时约：100 / 222 / 209 / 339 / 201 秒。
+- 已逐包断言分类计数、exact_rate、合并映射仅含 exact、needs_review/unmatched 报告存在、unsupported/skipped 无旧生成物。
+- 审查修复覆盖 archive 隔离、签名路径预检、重复 atlas、非法 JSON 结构、坏 PNG、清理 I/O 异常及磁盘 summary 内容。

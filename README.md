@@ -74,6 +74,15 @@ uv run bwp-extractor spine-match output/animation-spine-hero1_20261222_041656 \
 
 第一版仅支持单页面、单区域、未旋转、`size == orig` 且 offset 为零的 atlas。只有唯一 alpha bbox 与 atlas `xy/size` 完全相等的候选才自动生成 `manifest/names.json`；近似匹配仅生成 `reports/spine-image-match.json` 和前 12 项缩略图 `reports/spine-image-match.png`。缩略图顶部统一显示一次 archive（如 `spine_hero1.npk`），候选标签仅显示签名；JSON 候选另含 `directory` 字段，便于程序追踪 hero1/2/3 的贴图来源。`--select` 表示人工确认，不改变算法证据；随后将该 names.json 传给 `extract --names` 并检查动画清单，必要时用 SpineViewer 验证实际渲染。
 
+`spine-match-batch` 对同一 NPK 中所有唯一配对 atlas 进行批量筛选：
+
+```bash
+uv run bwp-extractor spine-match-batch output/animation-spine-hero1_20261222_041656 \
+  --output output/spine-batch-hero1
+```
+
+每个 atlas 在独立子目录生成报告，`reports/summary.json` 汇总 `exact / needs_review / unmatched / unsupported / skipped / error`。`eligible = exact + needs_review + unmatched`，`exact_rate = exact / eligible`，因此 skipped 和几何 unsupported 不会进入命中率分母。合并 `manifest/names.json` 只包含 exact 项；批量存在 error 时保留旧合并映射，无错误且无 exact 时才移除它。单项 error 不中断后续 atlas，但使命令返回 1。批量结果仍是候选与映射，不是完整动画；完整动画仍需 extract 和 SpineViewer 验证。
+
 ## 输出
 
 ```text
@@ -110,6 +119,8 @@ uv run bwp-extractor spine-match output/animation-spine-hero1_20261222_041656 \
 三个包的唯一 atlas/skeleton 配对分别为 214、363、277，总计 854，且无重复 skeleton 认领；另有 67 个歧义组。921 条恢复动画清单全部为 `incomplete`，因为缺少可靠页面贴图关联。854 是唯一配对数，不是完整动画数。`spine.npk` 的 3812 项全部成功，948 个唯一配对；`scenerio.npk` 的 1575 项全部成功，239 个唯一配对。上述未匹配贴图的条目均保持 `incomplete` 和 `unresolved`。
 
 小规模贴图实验中，`17709` 的首选候选 `d41f1db8` 得分 5，次优为 34。人工确认后生成的资源组包含 atlas、skel 和 PNG，动画清单为 `complete`；SpineViewer 查询到 `born` 动画（1.1 秒），实际 PNG 导出和贴图检查通过。这证明一个完整 Spine 样本已恢复，但不代表其他近似候选可以自动接受。
+
+单区域批量复扫共覆盖 319 个 eligible atlas：hero1 为 41（exact 2）、hero2 为 93（exact 5）、hero3 为 67（exact 19）、spine 为 100（exact 22）、scenerio 为 18（exact 3）。合计 exact 51，整体 exact_rate 约 15.99%，五包 error 均为 0；对应耗时约为 100、222、209、339、201 秒。exact 只表示唯一精确几何匹配，不等于完整可播放动画，仍需 extract 和 SpineViewer 验证。
 
 其他真实包没有可用的可靠名称映射，相关条目均保持 `unresolved`。用户已接受未知编码与语义分组限制作为当前交付边界；后续取得可靠映射时可再增强名称解析和分组。
 
