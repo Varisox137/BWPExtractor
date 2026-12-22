@@ -327,7 +327,7 @@ git push
 - `17709`：`d41f1db8` 得分 5、次优 34；人工选择后动画清单为 complete。SpineViewer 查询到 `born`（1.1 秒），PNG 导出成功且贴图检查通过。
 - 批处理：30 项脚本/CLI 相关测试通过；入口 `uv run python scripts/extract_all.py --help` 正常。
 - 全量：191 passed；审查修复聚焦测试 26 passed；后处理错误已纳入汇总和退出码。
-- 候选 JSON 与缩略图均显示父目录和签名（如 `spine_hero1.npk/d41f1db8`）；验证完成的 `spine-demo` 已按要求删除。
+- 缩略图顶部统一显示一次 archive，候选仅显示签名；JSON 保留 `directory` 字段。验证完成的 `spine-demo` 已按要求删除。
 - 五组旧的路径+时间副本已在来源 SHA-256 和 raw/converted 文件集合完全匹配后删除，其他旧目录未动。
 - 现有 animation 输出已按各自创建时刻改为 `animation-*_YYYYMMDD_HHMMSS`；对应记录位于本地 `output/animation-renames.json`，不进入 Git。
 

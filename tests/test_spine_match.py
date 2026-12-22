@@ -79,7 +79,7 @@ def test_near_and_duplicate_exact_matches_require_review(tmp_path: Path):
         image.verify()
 
 
-def test_contact_sheet_labels_include_parent_directory(tmp_path: Path, monkeypatch):
+def test_contact_sheet_shows_archive_once_at_top(tmp_path: Path, monkeypatch):
     root = make_extract(tmp_path)
     make_png(root, "cccccccc", size=(8, 8), bbox=(2, 2, 6, 6))
     labels = []
@@ -90,7 +90,10 @@ def test_contact_sheet_labels_include_parent_directory(tmp_path: Path, monkeypat
 
     SpineImageMatcher(root, tmp_path / "out").run("001bc587")
 
-    assert "sample.npk/cccccccc" in labels
+    assert labels[0] == "sample.npk"
+    assert labels.count("sample.npk") == 1
+    assert "cccccccc" in labels
+    assert "sample.npk/cccccccc" not in labels
 
 
 def test_unmatched_and_other_archive_images_do_not_match(tmp_path: Path):

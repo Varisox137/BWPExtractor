@@ -120,21 +120,22 @@ class SpineImageMatcher:
             position_error + size_error, position_error, size_error,
         )
 
-    def _write_contact_sheet(self, candidates: list[ImageCandidate]) -> None:
-        cell_width, cell_height = 220, 240
+    def _write_contact_sheet(self, archive: str, candidates: list[ImageCandidate]) -> None:
+        cell_width, cell_height, header_height = 220, 240, 36
         rows = max(1, (min(12, len(candidates)) + 3) // 4)
-        sheet = Image.new("RGB", (cell_width * 4, cell_height * rows), "#eeeeee")
+        sheet = Image.new("RGB", (cell_width * 4, header_height + cell_height * rows), "#eeeeee")
         draw = ImageDraw.Draw(sheet)
+        draw.text((12, 12), archive, fill="black")
         if not candidates:
-            draw.text((12, 12), "No candidates", fill="black")
+            draw.text((12, header_height + 12), "No candidates", fill="black")
         for index, candidate in enumerate(candidates[:12]):
             x = (index % 4) * cell_width
-            y = (index // 4) * cell_height
+            y = header_height + (index // 4) * cell_height
             with Image.open(candidate.path) as source:
                 image = source.convert("RGBA")
                 image.thumbnail((200, 200))
                 sheet.paste(image, (x + (cell_width - image.width) // 2, y + 4), image)
-            draw.text((x + 8, y + 208), f"{candidate.path.parent.name}/{candidate.signature}", fill="black")
+            draw.text((x + 8, y + 208), candidate.signature, fill="black")
             draw.text((x + 8, y + 224), f"score={candidate.score}", fill="black")
         buffer = io.BytesIO()
         sheet.save(buffer, "PNG")
@@ -194,7 +195,7 @@ class SpineImageMatcher:
             "candidates": [candidate.to_dict() for candidate in candidates],
         }
         self.store.write_json("reports/spine-image-match.json", result)
-        self._write_contact_sheet(candidates)
+        self._write_contact_sheet(archive, candidates)
         names_path = self.store.path("manifest/names.json")
         if selected is not None:
             self.store.write_json("manifest/names.json", {selected: geometry.page})
