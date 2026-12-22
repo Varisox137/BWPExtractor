@@ -1,4 +1,5 @@
 .worktrees/
+.tools/
 .venv/
 __pycache__/
 *.py[cod]
