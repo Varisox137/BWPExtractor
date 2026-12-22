@@ -52,6 +52,22 @@ def make_batch(tmp_path, exact):
 def fake_spine_tools(command, **kwargs):
     if command[:3] == ["uv", "run", "bwp-extractor"]:
         output = Path(command[command.index("--output") + 1])
+        for atlas, selected in (("aaaaaaaa", "aaa00001"), ("bbbbbbbb", "aaa00001"),
+                                ("cccccccc", "ccc00003")):
+            raw = output / "raw/sample.npk"
+            raw.mkdir(parents=True, exist_ok=True)
+            if atlas != "cccccccc":
+                (raw / f"{atlas}.atlas").write_text(
+                    f"\npage-{atlas}.png\nsize: 8,8\nformat: RGBA8888\n"
+                    "filter: Linear,Linear\nrepeat: none\nregion\n"
+                    "  rotate: false\n  xy: 2, 2\n  size: 4, 5\n"
+                    "  orig: 4, 5\n  offset: 0, 0\n",
+                    encoding="utf-8",
+                )
+            (raw / "skel.binary").write_bytes(b"resource")
+            converted = output / "converted/sample.npk"
+            converted.mkdir(parents=True, exist_ok=True)
+            Image.new("RGBA", (8, 8), (255, 0, 0, 255)).save(converted / f"{selected}.png")
         (output / "manifest").mkdir(parents=True, exist_ok=True)
         rows = []
         for atlas in ("aaaaaaaa", "bbbbbbbb", "cccccccc"):
@@ -266,6 +282,63 @@ def test_verify_query_parser_ignores_log_lines(tmp_path: Path, monkeypatch):
 
     assert result["items"][0]["animation"] == "born"
     assert calls[0][calls[0].index("-a") + 1] == "born"
+
+
+def test_verify_same_page_name_uses_atlas_disambiguation(tmp_path: Path, monkeypatch):
+    batch = make_batch(tmp_path, exact=[
+        ("aaaaaaaa", "aaa00001"), ("bbbbbbbb", "aaa00001"),
+    ])
+    report = batch / "bbbbbbbb/reports/spine-image-match.json"
+    data = json.loads(report.read_text(encoding="utf-8"))
+    data["page"] = "page-aaaaaaaa.png"
+    report.write_text(json.dumps(data), encoding="utf-8")
+    (batch / "raw/sample.npk/bbbbbbbb.atlas").write_text(
+        (batch / "raw/sample.npk/aaaaaaaa.atlas").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    def same_page_tools(command, **kwargs):
+        result = fake_spine_tools(command, **kwargs)
+        if command[:3] == ["uv", "run", "bwp-extractor"]:
+            output = Path(command[command.index("--output") + 1])
+            (output / "raw/sample.npk/bbbbbbbb.atlas").write_text(
+                (output / "raw/sample.npk/aaaaaaaa.atlas").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+        return result
+
+    monkeypatch.setattr("bwp_extractor.spine_verify.subprocess.run", same_page_tools)
+    output = tmp_path / "verify"
+
+    result = SpineVerifier(batch, tmp_path / "sample.npk", output,
+                           viewer=tmp_path / "viewer.exe").run()
+
+    assert result["exported"] == 2
+    ids = {
+        json.loads(line)["id"]
+        for line in (output / "manifest/animations.jsonl").read_text(encoding="utf-8").splitlines()
+    }
+    assert len(ids) == 2
+    assert (output / "curated/spine/page-aaaaaaaa/page-aaaaaaaa.atlas").is_file()
+    assert (output / "curated/spine/page-aaaaaaaa_bbbbbbbb/page-aaaaaaaa_bbbbbbbb.atlas").is_file()
+
+
+def test_verify_first_animation_fallback(tmp_path: Path, monkeypatch):
+    batch = make_batch(tmp_path, exact=[("aaaaaaaa", "aaa00001")])
+    calls = []
+
+    def query_without_born(command, **kwargs):
+        if "query" in command:
+            return SimpleNamespace(returncode=0, stdout="Name\tDuration\nidle\t2.0\n")
+        if "export" in command:
+            calls.append(command)
+        return fake_spine_tools(command, **kwargs)
+
+    monkeypatch.setattr("bwp_extractor.spine_verify.subprocess.run", query_without_born)
+    result = SpineVerifier(batch, tmp_path / "sample.npk", tmp_path / "verify",
+                           viewer=tmp_path / "viewer.exe").run()
+
+    assert result["items"][0]["animation"] == "idle"
+    assert calls[0][calls[0].index("-a") + 1] == "idle"
 
 
 def test_verify_script_exit_codes(tmp_path: Path, monkeypatch):

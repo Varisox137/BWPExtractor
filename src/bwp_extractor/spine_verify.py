@@ -10,7 +10,7 @@ import tempfile
 from PIL import Image, ImageDraw
 
 from bwp_extractor.output import OutputStore
-from bwp_extractor.spine import build_spine_bundle
+from bwp_extractor.spine import build_spine_bundle, recovered_label
 
 
 class SpineVerifier:
@@ -80,7 +80,7 @@ class SpineVerifier:
             raise ValueError(f"Invalid animation resource: {relative}")
         return target
 
-    def _verify_item(self, pair: dict) -> dict:
+    def _verify_item(self, pair: dict, used: set[str]) -> dict:
         atlas = pair["atlas"]
         selected = pair.get("selected")
         try:
@@ -88,7 +88,7 @@ class SpineVerifier:
             atlas_path = self._batch_file(f"raw/{archive}/{atlas}.atlas")
             skeleton_path = self._batch_file(f"raw/{archive}/{pair['skeleton']}.binary")
             image_path = self._batch_file(f"converted/{archive}/{selected}.png")
-            stem = Path(pair["page"]).stem
+            stem = recovered_label(atlas, (pair["page"],), used, archive)
             bundle = build_spine_bundle(
                 self.store, f"{stem}.atlas", atlas_path.read_bytes(), {
                     f"{stem}.atlas": atlas_path,
@@ -227,7 +227,24 @@ class SpineVerifier:
         self._archive = archive
         exact = batch_summary["exact"]
         self.warnings = []
-        items = [self._verify_item(pair) for pair in exact]
+        try:
+            extracted = subprocess.run([
+                "uv", "run", "bwp-extractor", "extract", str(self.npk),
+                "--output", str(self.output),
+            ])
+            extract_error = None if extracted.returncode == 0 else f"Extract failed: {extracted.returncode}"
+        except Exception as exc:
+            extract_error = f"{type(exc).__name__}: {exc}"
+        if extract_error:
+            items = [{
+                "atlas": pair["atlas"], "selected": pair.get("selected"),
+                "status": "error", "visual_status": "not_reviewed",
+                "animation": None, "frame": None,
+                "error": extract_error,
+            } for pair in exact]
+        else:
+            used = set()
+            items = [self._verify_item(pair, used) for pair in exact]
         records = []
         for item in items:
             record = item.pop("record", None)
