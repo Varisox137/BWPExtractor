@@ -5,6 +5,7 @@ import re
 import shutil
 import tempfile
 
+from bwp_extractor.names import NameResolver
 from bwp_extractor.output import OutputStore
 
 
@@ -132,6 +133,24 @@ def recover_spine_pairs(atlases: dict[str, bytes],
                 pair.atlas, None, "conflicting", pair.evidence, pair.candidates,
             )
     return pairs
+
+
+def recovered_label(atlas_signature: str, pages: tuple[str, ...], used: set[str]) -> str:
+    base = PurePosixPath(pages[0]).stem if pages else atlas_signature
+    label = base
+    if label in used:
+        label = f"{base}_{atlas_signature}"
+    safe = NameResolver.safe(label)
+    if safe is None:
+        raise ValueError(f"Invalid recovered Spine label: {label}")
+    try:
+        label = str(safe_atlas_page(safe))
+    except ValueError as exc:
+        raise ValueError(f"Invalid recovered Spine label: {label}") from exc
+    if label in used:
+        raise ValueError(f"Conflicting recovered Spine label: {label}")
+    used.add(label)
+    return label
 
 
 @dataclass(frozen=True)

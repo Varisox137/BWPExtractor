@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import struct
 import zlib
@@ -5,6 +6,7 @@ import zlib
 import pytest
 
 from bwp_extractor.pipeline import ExtractionPipeline
+from test_spine import atlas, skeleton
 from test_textures import make_png
 
 
@@ -19,6 +21,113 @@ def npk_with(entries: list[tuple[int, bytes]]) -> bytes:
                                    0, 0, 0))
     header = b"NXPK" + struct.pack("<5I", len(entries), 0, 0, 0, 24 + len(payloads))
     return bytes(header + payloads + indices)
+
+
+def read_animations(output: Path) -> list[dict]:
+    return [json.loads(line) for line in (
+        output / "manifest/animations.jsonl"
+    ).read_text(encoding="utf-8").splitlines()]
+
+
+def test_spine_recovery_does_not_guess_texture_or_name_status(tmp_path: Path):
+    source = tmp_path / "sample.npk"
+    source.write_bytes(npk_with([
+        (1, atlas("unique_part")),
+        (2, skeleton("unique_part")),
+        (3, make_png()),
+    ]))
+    output = tmp_path / "out"
+    pipeline = ExtractionPipeline(output)
+
+    records = pipeline.run(source)
+
+    assert all(r.name_status == "unresolved" for r in records)
+    assert pipeline.spine_recovery["counts"] == {"unique": 1}
+    animations = read_animations(output)
+    assert animations[0]["type"] == "spine"
+    assert animations[0]["status"] == "incomplete"
+    assert animations[0]["missing"] == ["page.png"]
+    assert (output / "curated/spine/page/page.atlas").is_file()
+    assert (output / "curated/spine/page/page.skel").is_file()
+
+
+def test_spine_recovery_uses_explicit_texture(tmp_path: Path):
+    source = tmp_path / "sample.npk"
+    source.write_bytes(npk_with([
+        (1, atlas("unique_part")),
+        (2, skeleton("unique_part")),
+        (3, make_png()),
+    ]))
+    names = tmp_path / "names.json"
+    names.write_text('{"00000003":"page.png"}', encoding="utf-8")
+    output = tmp_path / "out"
+
+    records = ExtractionPipeline(output, names).run(source)
+
+    assert all(r.name_status == "unresolved" for r in records if r.signature != "00000003")
+    animation = read_animations(output)[0]
+    assert animation["status"] == "complete"
+    assert animation["missing"] == []
+    assert (output / "curated/spine/page/page.png").is_file()
+
+
+@pytest.mark.parametrize("paths, expected_status", [
+    (["textures/page.png"], "complete"),
+    (["first/page.png", "second/page.png"], "incomplete"),
+])
+def test_spine_recovery_uses_only_unique_basename_texture(
+    tmp_path: Path, paths: list[str], expected_status: str,
+):
+    entries = [(1, atlas("unique_part")), (2, skeleton("unique_part"))]
+    mapping = {}
+    for index, path in enumerate(paths, 3):
+        entries.append((index, make_png()))
+        mapping[f"{index:08x}"] = path
+    source = tmp_path / "sample.npk"
+    source.write_bytes(npk_with(entries))
+    names = tmp_path / "names.json"
+    names.write_text(json.dumps(mapping), encoding="utf-8")
+    output = tmp_path / "out"
+
+    ExtractionPipeline(output, names).run(source)
+
+    animation = read_animations(output)[0]
+    assert animation["status"] == expected_status
+    assert animation["missing"] == ([] if expected_status == "complete" else ["page.png"])
+
+
+def test_spine_recovery_does_not_choose_ambiguous_skeleton(tmp_path: Path):
+    source = tmp_path / "sample.npk"
+    source.write_bytes(npk_with([
+        (1, atlas("shared")),
+        (2, skeleton("shared")),
+        (3, skeleton("shared")),
+    ]))
+    output = tmp_path / "out"
+    pipeline = ExtractionPipeline(output)
+
+    pipeline.run(source)
+
+    assert pipeline.spine_recovery["counts"] == {"ambiguous": 1}
+    assert pipeline.spine_recovery["pairs"][0]["candidates"] == ["00000002", "00000003"]
+    assert not list((output / "curated/spine").rglob("*.skel"))
+    assert read_animations(output)[0]["status"] == "incomplete"
+
+
+def test_spine_recovery_disambiguates_duplicate_labels(tmp_path: Path):
+    source = tmp_path / "sample.npk"
+    source.write_bytes(npk_with([
+        (1, atlas("first_part")),
+        (2, skeleton("first_part")),
+        (3, atlas("second_part")),
+        (4, skeleton("second_part")),
+    ]))
+    output = tmp_path / "out"
+
+    ExtractionPipeline(output).run(source)
+
+    assert (output / "curated/spine/page/page.atlas").is_file()
+    assert (output / "curated/spine/page_00000003/page_00000003.atlas").is_file()
 
 
 def test_extracts_and_reuses_valid_output(tmp_path: Path):

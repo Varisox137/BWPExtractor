@@ -3,6 +3,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
+from bwp_extractor import spine as spine_module
 from bwp_extractor.output import OutputStore
 from bwp_extractor.spine import (
     build_spine_bundle,
@@ -47,6 +48,24 @@ def test_parses_atlas_regions(property_line: bytes):
     assert recover_spine_pairs(
         {"none": atlas("missing")}, {"one": skeleton("other")},
     )[0].status == "unmatched"
+
+
+def test_recovered_label_disambiguates_repeated_page_stems():
+    used = set()
+
+    assert spine_module.recovered_label("00000001", ("pages/page.png",), used) == "page"
+    assert spine_module.recovered_label("00000002", ("other/page.png",), used) == "page_00000002"
+
+
+def test_recovered_label_rejects_collision_and_unsafe_label():
+    with pytest.raises(ValueError, match="recovered Spine label"):
+        spine_module.recovered_label("00000001", (".",), set())
+    with pytest.raises(ValueError, match="recovered Spine label"):
+        spine_module.recovered_label(
+            "00000001", ("page.png",), {"page", "page_00000001"},
+        )
+    with pytest.raises(ValueError, match="recovered Spine label"):
+        spine_module.recovered_label("00000002", (r"dir\page.png",), {"dir/page"})
 
 
 def test_spine_pair_requires_one_consistent_unique_evidence():

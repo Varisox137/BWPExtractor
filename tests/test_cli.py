@@ -6,6 +6,7 @@ import pytest
 
 from bwp_extractor.cli import main
 from test_pipeline import npk_with
+from test_spine import atlas, skeleton
 from test_textures import make_png
 
 
@@ -223,7 +224,7 @@ def test_extract_builds_complete_spine_bundle_from_raw_and_converted(
     assert report["spine_issues"] == []
 
 
-def test_unresolved_atlas_does_not_generate_spine_bundle(tmp_path: Path):
+def test_unmatched_atlas_generates_incomplete_recovery_bundle(tmp_path: Path):
     source = tmp_path / "a.npk"
     source.write_bytes(npk_with([(1, ATLAS)]))
     output = tmp_path / "out"
@@ -231,10 +232,27 @@ def test_unresolved_atlas_does_not_generate_spine_bundle(tmp_path: Path):
     assert main(["extract", str(source), "--output", str(output)]) == 0
 
     assert (output / "raw/a.npk/00000001.atlas").is_file()
-    assert not (output / "curated/spine").exists()
+    assert (output / "curated/spine/hero/hero.atlas").is_file()
+    assert not (output / "curated/spine/hero/hero.skel").exists()
     report = json.loads((output / "reports/run.json").read_text(encoding="utf-8"))
     assert report["spine_issues"] == []
+    assert report["spine_recovery"]["counts"] == {"unmatched": 1}
     assert report["unresolved"] == 1
+
+
+def test_extract_report_includes_spine_recovery_without_failing(tmp_path: Path):
+    source = tmp_path / "a.npk"
+    source.write_bytes(npk_with([
+        (1, atlas("unique_part")),
+        (2, skeleton("unique_part")),
+        (3, PNG),
+    ]))
+    output = tmp_path / "out"
+
+    assert main(["extract", str(source), "--output", str(output)]) == 0
+
+    report = json.loads((output / "reports/run.json").read_text(encoding="utf-8"))
+    assert report["spine_recovery"]["counts"]["unique"] == 1
 
 
 def test_cached_extraction_rebuilds_spine_bundle(tmp_path: Path):

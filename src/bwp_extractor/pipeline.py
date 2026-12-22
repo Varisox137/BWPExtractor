@@ -1,3 +1,4 @@
+from collections import Counter
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -12,7 +13,13 @@ from bwp_extractor.names import NameResolver, curated_relative
 from bwp_extractor.npk import NpkEntry, NpkError, read_npk_index
 from bwp_extractor.output import OutputStore
 from bwp_extractor.sources import ArchiveSource, open_source
-from bwp_extractor.spine import build_spine_bundle
+from bwp_extractor.spine import (
+    build_spine_bundle,
+    is_spine_skeleton,
+    parse_atlas,
+    recover_spine_pairs,
+    recovered_label,
+)
 from bwp_extractor.textures import TextureConverter
 
 
@@ -39,6 +46,7 @@ class ExtractionPipeline:
         self.patch_issues: list[dict] = []
         self.duplicates: list[dict] = []
         self.spine_issues: list[dict] = []
+        self.spine_recovery: dict = {"counts": {}, "pairs": []}
 
     @staticmethod
     def inspect(source_path: Path) -> tuple[list[EntryRecord], list[dict]]:
@@ -92,6 +100,70 @@ class ExtractionPipeline:
                     or sha256(path.read_bytes()).hexdigest() != expected):
                 return False
         return True
+
+    def _recover_spine(self, extracted: list[ExtractedEntry], resolver: NameResolver,
+                       available: dict[str, Path]) -> list[dict]:
+        raw_paths = {
+            f"{item.entry.signature:08x}": self.store.path(item.raw_path)
+            for item in extracted
+        }
+        raw_data = {signature: path.read_bytes() for signature, path in raw_paths.items()}
+        atlases = {}
+        for item in extracted:
+            signature = f"{item.entry.signature:08x}"
+            if (item.kind == ResourceKind.ATLAS
+                    and not resolver.resolve(item.entry.signature).path):
+                atlases[signature] = raw_data[signature]
+        skeletons = {
+            signature: data for signature, data in raw_data.items() if is_spine_skeleton(data)
+        }
+        pairs = recover_spine_pairs(atlases, skeletons)
+        self.spine_recovery = {
+            "counts": dict(Counter(pair.status for pair in pairs)),
+            "pairs": [{
+                "atlas": pair.atlas,
+                "skeleton": pair.skeleton,
+                "status": pair.status,
+                "evidence": list(pair.evidence),
+                "candidates": list(pair.candidates),
+            } for pair in sorted(pairs, key=lambda pair: pair.atlas)],
+        }
+        basename_counts = Counter(PurePosixPath(name).name for name in available)
+        recovered_available = dict(available)
+        for name, path in available.items():
+            basename = PurePosixPath(name).name
+            if basename_counts[basename] == 1:
+                recovered_available.setdefault(basename, path)
+
+        animations = []
+        used = set()
+        for pair in sorted(pairs, key=lambda pair: pair.atlas):
+            atlas_data = atlases[pair.atlas]
+            pages = parse_atlas(atlas_data).pages
+            label = recovered_label(pair.atlas, pages, used)
+            atlas_path = f"{label}.atlas"
+            pair_available = dict(recovered_available)
+            pair_available[atlas_path] = raw_paths[pair.atlas]
+            if pair.status == "unique" and pair.skeleton:
+                pair_available[f"{label}.skel"] = raw_paths[pair.skeleton]
+            bundle = build_spine_bundle(
+                self.store, atlas_path, atlas_data, pair_available,
+            )
+            animations.append({
+                "schema_version": 1,
+                "id": label,
+                "type": "spine",
+                "status": "complete" if pair.status == "unique" and not bundle.missing
+                          else "incomplete",
+                "files": list(bundle.files),
+                "source": {"atlas": pair.atlas, "skeleton": pair.skeleton},
+                "evidence": {
+                    "regions": list(pair.evidence),
+                    "candidates": list(pair.candidates),
+                },
+                "missing": list(bundle.missing),
+            })
+        return animations
 
     def run(self, source_path: Path) -> list[EntryRecord]:
         previous = Manifest.load(self.output / "manifest/entries.jsonl")
@@ -242,6 +314,8 @@ class ExtractionPipeline:
             )
             if bundle.missing:
                 self.spine_issues.append({"atlas": resolved.path, "missing": bundle.missing})
+        animations = self._recover_spine(extracted, resolver, available)
         ordered = [records[key] for key in sorted(records)]
         self.store.write_jsonl("manifest/entries.jsonl", [r.to_dict() for r in ordered])
+        self.store.write_jsonl("manifest/animations.jsonl", animations)
         return ordered

@@ -53,6 +53,7 @@ def main(argv=None) -> int:
         "archive_issues": pipeline.issues,
         "patch_issues": pipeline.patch_issues,
         "spine_issues": pipeline.spine_issues,
+        "spine_recovery": pipeline.spine_recovery,
         "duplicates": pipeline.duplicates,
         "unresolved": sum(r.name_status == "unresolved" for r in records),
     })
