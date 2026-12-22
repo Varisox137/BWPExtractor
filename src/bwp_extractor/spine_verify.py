@@ -66,13 +66,6 @@ class SpineVerifier:
         summary["exact"] = exact
         return summary
 
-    def _batch_file(self, relative: str) -> Path:
-        root = self.batch.resolve()
-        target = root.joinpath(*Path(relative).parts).resolve()
-        if root not in target.parents or not target.is_file():
-            raise ValueError(f"Invalid batch resource: {relative}")
-        return target
-
     def _resource_path(self, relative: str) -> Path:
         root = self.output.resolve()
         target = root.joinpath(*Path(relative).parts).resolve()
@@ -85,9 +78,9 @@ class SpineVerifier:
         selected = pair.get("selected")
         try:
             archive = self._archive
-            atlas_path = self._batch_file(f"raw/{archive}/{atlas}.atlas")
-            skeleton_path = self._batch_file(f"raw/{archive}/{pair['skeleton']}.binary")
-            image_path = self._batch_file(f"converted/{archive}/{selected}.png")
+            atlas_path = self._resource_path(f"raw/{archive}/{atlas}.atlas")
+            skeleton_path = self._resource_path(f"raw/{archive}/{pair['skeleton']}.binary")
+            image_path = self._resource_path(f"converted/{archive}/{selected}.png")
             stem = recovered_label(atlas, (pair["page"],), used, archive)
             bundle = build_spine_bundle(
                 self.store, f"{stem}.atlas", atlas_path.read_bytes(), {

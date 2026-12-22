@@ -30,20 +30,6 @@ def make_batch(tmp_path, exact):
             "page": f"page-{atlas}.png",
             "candidates": [{"signature": "top"}],
         }), encoding="utf-8")
-        raw = batch / "raw/sample.npk"
-        raw.mkdir(parents=True, exist_ok=True)
-        if atlas != "cccccccc":
-            (raw / f"{atlas}.atlas").write_text(
-                f"\npage-{atlas}.png\nsize: 8,8\nformat: RGBA8888\n"
-                "filter: Linear,Linear\nrepeat: none\nregion\n"
-                "  rotate: false\n  xy: 2, 2\n  size: 4, 5\n"
-                "  orig: 4, 5\n  offset: 0, 0\n",
-                encoding="utf-8",
-            )
-        (raw / "skel.binary").write_bytes(b"resource")
-        converted = batch / "converted/sample.npk"
-        converted.mkdir(parents=True, exist_ok=True)
-        Image.new("RGBA", (8, 8), (255, 0, 0, 255)).save(converted / f"{selected}.png")
     (tmp_path / "sample.npk").write_bytes(b"npk")
     (tmp_path / "viewer.exe").write_bytes(b"viewer")
     return batch
@@ -170,8 +156,14 @@ def test_verify_empty_animation_and_transparent_export_are_errors(tmp_path: Path
 
 def test_verify_missing_resource_writes_report(tmp_path: Path, monkeypatch):
     batch = make_batch(tmp_path, exact=[("aaaaaaaa", "aaa00001")])
-    (batch / "raw/sample.npk/aaaaaaaa.atlas").unlink()
-    monkeypatch.setattr("bwp_extractor.spine_verify.subprocess.run", fake_spine_tools)
+    def missing_atlas_tools(command, **kwargs):
+        result = fake_spine_tools(command, **kwargs)
+        if command[:3] == ["uv", "run", "bwp-extractor"]:
+            output = Path(command[command.index("--output") + 1])
+            (output / "raw/sample.npk/aaaaaaaa.atlas").unlink()
+        return result
+
+    monkeypatch.setattr("bwp_extractor.spine_verify.subprocess.run", missing_atlas_tools)
     output = tmp_path / "verify"
     result = SpineVerifier(batch, tmp_path / "sample.npk", output,
                            viewer=tmp_path / "viewer.exe").run()
@@ -292,10 +284,6 @@ def test_verify_same_page_name_uses_atlas_disambiguation(tmp_path: Path, monkeyp
     data = json.loads(report.read_text(encoding="utf-8"))
     data["page"] = "page-aaaaaaaa.png"
     report.write_text(json.dumps(data), encoding="utf-8")
-    (batch / "raw/sample.npk/bbbbbbbb.atlas").write_text(
-        (batch / "raw/sample.npk/aaaaaaaa.atlas").read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
     def same_page_tools(command, **kwargs):
         result = fake_spine_tools(command, **kwargs)
         if command[:3] == ["uv", "run", "bwp-extractor"]:
