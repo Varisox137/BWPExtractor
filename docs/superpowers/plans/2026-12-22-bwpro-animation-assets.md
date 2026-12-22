@@ -11,7 +11,7 @@
 ## Global Constraints
 
 - 输入永不修改；不执行游戏脚本，不处理 Wwise、加密 script.npk、NeoX FX 或 BWPro 播放端。
-- `.h264.usm` → `.mp4`，`.vp9.usm` → `.webm`，只执行 `ffmpeg -i INPUT -c copy OUTPUT`，不重编码；`vo9` 标为 `unsupported`。
+- `.h264.usm` → `.mp4`，`.vp9.usm` → `.webm`，只选择首个视频流并以 `-c copy` 原样复制，不重编码；VP9 拆分混合 superframe 后关闭自动重组；`vo9` 标为 `unsupported`。
 - 只有长度前缀的完整子图名唯一证据可以自动配对 atlas/skeleton；歧义、冲突和未匹配不猜测。
 - 不按大小、条目顺序、图片尺寸或最高分猜测贴图；缺 skeleton 或任一页面即为 `incomplete`。
 - 资源标签不是 BWPro 卡牌 ID，启发式配对不把 `name_status` 改为 `resolved`。
@@ -142,7 +142,7 @@ class MediaPipeline:
         return records
 ```
 
-`_convert` 必须执行以下固定顺序：读取来源 SHA-256 → 校验缓存 → 调用 `ffmpeg -i source -c copy temporary` → 检查 MP4 `ftyp` 或 WebM `1A45DFA3` → 调用 `ffmpeg -v error -i temporary -c copy -f null -` → 原子替换。默认工具路径来自 `imageio_ffmpeg.get_ffmpeg_exe()`；显式 `ffmpeg` 优先。任何异常转为 `conversion_failed`，不中断其他条目。
+`_convert` 必须执行以下固定顺序：读取来源 SHA-256 → 校验缓存 → 调用 `ffmpeg -i source -map 0:v:0 -c copy temporary`（VP9 追加 `-bsf:v vp9_superframe_split -fflags -autobsf`）→ 检查 MP4 `ftyp` 或 WebM `1A45DFA3` → 调用 `ffmpeg -v error -i temporary -c copy -f null -` → 原子替换。默认工具路径来自 `imageio_ffmpeg.get_ffmpeg_exe()`；显式 `ffmpeg` 优先。任何异常转为 `conversion_failed`，不中断其他条目。
 
 `_animation_record()` 返回：
 
@@ -403,7 +403,7 @@ git push
 - Consumes: Task 1 的 media CLI 和 Task 3 的 extract 报告。
 - Produces: 可复现的使用说明、真实样本统计和全量测试结果。
 
-- [ ] **Step 1: 更新 README**
+- [x] **Step 1: 更新 README**
 
 增加 media 示例：
 
@@ -414,12 +414,12 @@ uv run bwp-extractor extract path/to/spine_hero1.npk --output output/spine_hero1
 
 说明 FFmpeg 由 uv 依赖提供、MP4/WebM 不重编码、动画清单字段、唯一证据配对、缺图不等于完整动画、252 成功加 1 个 vo9 unsupported 的真实验收口径。移除“视频转换不支持”的旧描述，保留音频、3D 和 BWPro 播放端限制。
 
-- [ ] **Step 2: 跑全量自动化测试**
+- [x] **Step 2: 跑全量自动化测试**
 
 Run: `uv run pytest -q`
 Expected: 全部 PASS。若失败，先修复本批回归，不通过缩小测试或删除安全断言取得绿灯。
 
-- [ ] **Step 3: 验收全部真实 USM**
+- [x] **Step 3: 验收全部真实 USM**
 
 ```bash
 uv run bwp-extractor media E:/yysbwp_data/com.netease.yysbwp/files/netease/g97 --output output/animation-media
@@ -435,7 +435,7 @@ FFMPEG=$(uv run python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpe
 
 两条命令必须返回 0。
 
-- [ ] **Step 4: 验收三个真实 Spine 包**
+- [x] **Step 4: 验收三个真实 Spine 包**
 
 ```bash
 uv run bwp-extractor extract E:/yysbwp_data/com.netease.yysbwp/files/netease/g97/Documents/res/spine_hero1.npk --output output/animation-spine-hero1
@@ -445,11 +445,11 @@ uv run bwp-extractor extract E:/yysbwp_data/com.netease.yysbwp/files/netease/g97
 
 前两条返回 0；第三条允许仅因已知 `a02fb7d2` 返回 1。核对唯一配对分别为 214、363、277，总计 854，无重复 skeleton 认领。逐行验证动画清单路径存在且位于输出根目录；无可靠贴图关联时相应条目必须为 incomplete，不将 854 写成完整动画数。
 
-- [ ] **Step 5: 精简与边界复查**
+- [x] **Step 5: 精简与边界复查**
 
 逐块审查本轮 diff：合并重复的 JSONL/FFmpeg 辅助逻辑，删除未被 CLI/pipeline 使用的公开接口和探针代码，不删除路径校验、原子写入、格式校验、缓存身份或配对时序断言。确认没有 BWPro 文件改动、没有真实素材进入 git、没有遗留后台任务。
 
-- [ ] **Step 6: 最终验证并提交文档**
+- [x] **Step 6: 最终验证并提交文档**
 
 再次运行 `uv run pytest -q` 和 `git status --short`，将真实统计记入 README 和本计划的完成勾选，然后：
 

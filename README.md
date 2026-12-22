@@ -18,6 +18,8 @@ uv sync
 
 PNG、DDS 以及 ETC1 RGB、ETC2 RGB、ETC2/EAC RGBA 这三类 KTX1 可直接处理，不支持其他 ETC 变体。其余 KTX1/KTX2 纹理需要安装 KTX-Software，并确保 `ktx`（或 `ktx.exe`）和 `ktx2ktx2`（或 `ktx2ktx2.exe`）位于 `PATH`；缺少工具或转换失败会写入报告并产生非零退出码。
 
+FFmpeg 由 uv 依赖 `imageio-ffmpeg` 提供，不需要单独安装；也可用 `--ffmpeg` 指定其他可执行文件。
+
 ## 使用
 
 先检查输入，再提取到独立目录：
@@ -31,7 +33,16 @@ uv run bwp-extractor extract path/to/game.apk --platform android --output output
 
 ```bash
 uv run bwp-extractor extract path/to/sticker.npk --output output/desktop-sticker
+uv run bwp-extractor extract path/to/spine_hero1.npk --output output/spine_hero1
 ```
+
+`media` 递归处理目录中的 USM，也可处理单个文件：
+
+```bash
+uv run bwp-extractor media E:/yysbwp_data/com.netease.yysbwp/files/netease/g97 --output output/media
+```
+
+`.h264.usm` 输出 MP4，`.vp9.usm` 输出 WebM。转换只选择首个视频流并以 `-c copy` 原样复制，不重编码；VP9 通过 bitstream filter 拆分混合 superframe 后封装，音频和其他视频流不进入成品。`vo9` 等其他编码标记记为 `unsupported`。
 
 可用 `--names names.json` 提供名称映射。文件为 JSON 对象，键是 8 位十六进制条目签名，值是相对资源路径，例如：
 
@@ -45,28 +56,36 @@ uv run bwp-extractor extract path/to/sticker.npk --output output/desktop-sticker
 
 ```text
 <输出目录>/
-  raw/                  # 解码并校验后的原始资源，保留完整容器与 mipmap
-  converted/            # 第 0 层纹理转换出的 PNG；原 PNG 不二次编码
-  curated/              # 已解析名称的 cards/ui/other 成品视图
+  raw/                   # 解码并校验后的原始资源，保留完整容器与 mipmap
+  converted/             # 第 0 层纹理转换出的 PNG；原 PNG 不二次编码
+  converted/video/       # 从 USM 原样复制的 MP4/WebM 视频流
+  curated/               # 已解析名称的 cards/ui/other 成品视图
   manifest/entries.jsonl # 每条资源的来源、类型、哈希、输出路径、命名与错误
-  reports/run.json      # 状态汇总、包错误、Spine 缺失引用与重复项
+  manifest/media.jsonl   # media 的来源、编码、状态、SHA-256、输出与错误
+  manifest/animations.jsonl # 统一视频与 Spine 动画清单
+  reports/run.json       # extract 状态、包错误、Spine 配对、缺失引用与重复项
+  reports/media.json     # media 状态汇总
 ```
 
-`curated/` 优先使用硬链接，不可用时复制。Spine atlas、skel/json 与引用图片按同组组织；缺失引用保留已得文件并写入 `spine_issues`。
+`animations.jsonl` 每行包含 `schema_version`、`id`、`type`、`status`、`files`、`source`、`evidence` 和 `missing`。`files` 只列实际写入且位于输出根目录内的文件；失败或缺图条目的状态不会写成 `complete`。
 
-相同输入重复执行时，只有来源身份、缓存键和已有输出哈希均通过校验才会跳过，已验证资源不会被改写。来源、名称映射、补丁顺序或转换器变化会使相关缓存失效；损坏或被篡改的输出会重新生成。
+`curated/` 优先使用硬链接，不可用时复制。Spine atlas、skel/json 与引用图片按同组组织；缺失引用保留已得文件并写入 `spine_issues`。未解析名称的 atlas/skeleton 只有在完整子图名提供唯一一致证据时才配对；歧义、冲突、未匹配或重复认领均不猜测骨骼。贴图只接受已解析的精确路径或唯一 basename 关联，缺 skeleton 或任一页面时动画为 `incomplete`。
+
+`extract` 对相同输入重复执行时，只有来源身份、缓存键和已有输出哈希均通过校验才会跳过，已验证资源不会被改写。来源、名称映射、补丁顺序或转换器变化会使相关缓存失效；损坏或被篡改的输出会重新生成。
 
 ## 错误与退出码
 
 成功且无包级问题时退出码为 0。存在 `unsupported`、`corrupt`、`conversion_failed` 或加密/未知包等 `archive_issues` 时，批量处理会尽量保留其他有效结果，但最终退出码为 1，详情见 `manifest/entries.jsonl` 和 `reports/run.json`。不要把部分失败目录当作完整提取结果。
 
-当前不支持加密资源、未见的 NPK 变体、iOS、3D、音频或视频转换；这些限制不会被静默跳过。
+当前不支持加密资源、未见的 NPK 变体、iOS、3D 或音频转换；这些限制不会被静默跳过。本工具只生成资源与清单，不实现 BWPro 播放端，也不修改 BWPro。
 
 ## 真实验收与已接受限制
 
-在当前官方手机资源上，`texture_card1` 的 2739/2739 张纹理均转换成功且图片可读取；`spine_hero1` 的 760/760 项与 `spine_hero2` 的 1107/1107 项均成功。`spine_hero3` 为 921 项成功、1 项失败：签名 `a02fb7d2` 的 1495 字节条目使用未确认的编码，手机与桌面包中的字节完全一致，继续保留失败报告，不生成伪成品。
+在当前官方手机资源上，`texture_card1` 的 2739/2739 张纹理均转换成功且图片可读取。媒体目录共验收 253 个 USM：252 个为 `complete`，其中 126 个 MP4、126 个 WebM；仅 `res/video/battle/open_pack.low.vo9.usm` 为 `unsupported`，因此 media 命令按预期返回 1。代表 MP4 与 WebM 均通过 FFmpeg 二次完整读取并返回 0；WebM 样本仍报告非单调 DTS 诊断，播放端兼容性需另行验证。
 
-这些真实包没有可用的可靠名称映射，相关条目均保持 `unresolved`。已验证真实 atlas、图片和页面引用解析，但未生成或声称真实语义 Spine bundle 成功。用户已接受上述未知编码与语义分组限制作为当前交付边界；后续取得可靠映射时可再增强名称解析和分组。
+`spine_hero1` 的 760/760 项与 `spine_hero2` 的 1107/1107 项均成功。`spine_hero3` 为 921 项成功、1 项失败：签名 `a02fb7d2` 的 1495 字节条目使用未确认的编码，手机与桌面包中的字节完全一致，继续保留失败报告，不生成伪成品，因此第三条 extract 命令按预期返回 1。
+
+三个包的唯一 atlas/skeleton 配对分别为 214、363、277，总计 854，且无重复 skeleton 认领；另有 67 个歧义组。921 条恢复动画清单全部为 `incomplete`，因为缺少可靠页面贴图关联。854 是唯一配对数，不是完整动画数。这些真实包没有可用的可靠名称映射，相关条目均保持 `unresolved`。用户已接受上述未知编码与语义分组限制作为当前交付边界；后续取得可靠映射时可再增强名称解析和分组。
 
 ## 测试
 
