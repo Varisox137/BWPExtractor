@@ -121,3 +121,20 @@ def test_tkinter_dependencies_available():
 
     assert tkinter.TkVersion >= 8.6
     assert ImageTk is not None
+
+
+def test_missing_atlas_report_is_an_empty_candidate_group(tmp_path: Path):
+    batch, resources = make_review_batch(tmp_path)
+    summary_path = batch / "reports/summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["pairs"].append({
+        "archive": "sample.npk", "atlas": "dddddddd", "skeleton": "skel",
+        "status": "unsupported", "selected": None, "error": None,
+    })
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    session = ReviewSession(batch, resources)
+
+    session.set_filter("unsupported")
+
+    assert session.current["atlas"] == "dddddddd"
+    assert session.current["candidates"] == []

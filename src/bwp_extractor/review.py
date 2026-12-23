@@ -52,7 +52,8 @@ class ReviewSession:
         for pair in summary["pairs"]:
             atlas = pair["atlas"]
             report_path = self.batch / atlas / "reports/spine-image-match.json"
-            report = json.loads(report_path.read_text(encoding="utf-8"))
+            report = (json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file()
+                      else {"page": atlas, "candidates": []})
             result.append({**pair, **report})
         return result
 
