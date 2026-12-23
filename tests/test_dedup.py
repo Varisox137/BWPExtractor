@@ -50,3 +50,15 @@ def test_dedup_skips_symlinked_directories(tmp_path: Path):
 def test_dedup_rejects_missing_root(tmp_path: Path):
     with pytest.raises(ValueError, match="not found"):
         dedup_outputs(tmp_path / "missing")
+
+
+def test_dedup_script_accepts_absolute_output_root(tmp_path: Path, monkeypatch):
+    import runpy
+    import sys
+
+    write(tmp_path, "animation-spine/raw/a.png", b"same")
+    main = runpy.run_path("scripts/dedup_output.py")["main"]
+    monkeypatch.setattr(sys, "argv", ["dedup_output.py", str(tmp_path)])
+
+    assert main() == 0
+    assert (tmp_path / "reports/dedup.json").is_file()

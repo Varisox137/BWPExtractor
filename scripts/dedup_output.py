@@ -6,7 +6,8 @@ from bwp_extractor.dedup import dedup_outputs
 
 
 def main(argv=None) -> int:
-    root = Path(argv[0]) if argv else Path("output")
+    args = sys.argv[1:] if argv is None else argv
+    root = Path(args[0]) if args else Path("output")
     try:
         result = dedup_outputs(root)
     except (OSError, ValueError) as error:
