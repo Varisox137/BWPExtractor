@@ -31,11 +31,18 @@ class ReviewSession:
         if self.progress["selections"]:
             atlas, selection = next(reversed(list(self.progress["selections"].items())))
             self.index = next(
-                index for index, item in enumerate(self.items)
-                if item["atlas"] == atlas
+                (index for index, item in enumerate(self.filtered_items)
+                 if item["atlas"] == atlas),
+                0,
             )
             self.candidate_index = selection["selected_index"]
         self.used = set()
+        self.recovered_labels = {
+            item["atlas"]: recovered_label(
+                item["atlas"], (item["page"],), self.used, self.archive
+            )
+            for item in self.items
+        }
 
     def _load_summary(self) -> dict:
         path = self.batch / "reports/summary.json"
@@ -90,7 +97,7 @@ class ReviewSession:
 
     @property
     def selected_candidate(self) -> str:
-        candidates = self.current["candidates"]
+        candidates = self.current["candidates"][:12]
         if not candidates:
             raise ValueError("No candidates for current atlas")
         self.candidate_index = max(0, min(self.candidate_index, len(candidates) - 1))
@@ -101,7 +108,7 @@ class ReviewSession:
         self.candidate_index = 0
 
     def move_candidate(self, delta: int) -> None:
-        count = len(self.current["candidates"])
+        count = min(len(self.current["candidates"]), 12)
         self.candidate_index = max(0, min(self.candidate_index + delta, count - 1))
 
     def set_filter(self, value: str) -> None:
@@ -111,10 +118,14 @@ class ReviewSession:
         self.index = self.candidate_index = 0
 
     def save_selection(self) -> None:
+        current = self.current
+        if current["status"] == "exact":
+            raise ValueError("Algorithm exact mappings cannot be manually saved")
         selected = self.selected_candidate
-        page = self.current["page"]
-        self.store.write_json("manifest/names.json", {selected: page})
-        self.progress["selections"][self.selected_atlas] = {
+        atlas = current["atlas"]
+        page = current["page"]
+        OutputStore(self.batch / atlas).write_json("manifest/names.json", {selected: page})
+        self.progress["selections"][atlas] = {
             "page": page,
             "selected": selected,
             "selected_index": self.candidate_index,
@@ -156,7 +167,7 @@ class ReviewSession:
             atlas_path = self._read_resource(f"raw/{archive}/{atlas}.atlas")
             skeleton_path = self._read_resource(f"raw/{archive}/{self.current['skeleton']}.binary")
             image_path = self._read_resource(f"converted/{archive}/{selected}.png")
-            label = recovered_label(atlas, (self.current["page"],), self.used, archive)
+            label = self.recovered_labels[atlas]
             bundle = build_spine_bundle(
                 self.store, f"{label}.atlas", atlas_path.read_bytes(), {
                     f"{label}.atlas": atlas_path,
@@ -223,8 +234,10 @@ class ReviewSession:
 
     @property
     def status(self) -> dict:
+        counts = Counter(item["status"] for item in self.items)
         return {
             "selected": len(self.progress["selections"]),
             "remaining": sum(item["atlas"] not in self.progress["selections"] for item in self.items),
             "total": len(self.items),
+            **{name: counts[name] for name in ("needs_review", "exact", "unsupported", "error")},
         }

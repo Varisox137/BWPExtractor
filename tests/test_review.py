@@ -1,11 +1,14 @@
 import json
 from pathlib import Path
+import runpy
 from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
 from bwp_extractor.review import ReviewSession
+
+ReviewApp = runpy.run_path("scripts/review_spine.py")["ReviewApp"]
 
 
 def make_review_batch(tmp_path: Path):
@@ -56,6 +59,9 @@ def make_review_batch(tmp_path: Path):
 
 def test_review_session_save_resume_and_navigation(tmp_path: Path):
     batch, resources = make_review_batch(tmp_path)
+    root_names = batch / "manifest/names.json"
+    root_names.parent.mkdir(parents=True)
+    root_names.write_bytes(b'{"cccccccc": "algorithm-exact.png"}')
     session = ReviewSession(batch, resources, tmp_path / "viewer.exe")
     session.filter = "needs_review"
     session.candidate_index = 1
@@ -64,7 +70,9 @@ def test_review_session_save_resume_and_navigation(tmp_path: Path):
     session.set_filter("all")
     session.next_unreviewed()
 
-    assert (batch / "manifest/names.json").is_file()
+    assert root_names.read_bytes() == b'{"cccccccc": "algorithm-exact.png"}'
+    atlas_names = json.loads((batch / "aaaaaaaa/manifest/names.json").read_text(encoding="utf-8"))
+    assert atlas_names == {"cccccccc": "page-aaaaaaaa.png"}
     assert session.selected_atlas == "bbbbbbbb"
     resumed = ReviewSession(batch, resources)
     assert resumed.selected_atlas == "aaaaaaaa"
@@ -138,3 +146,305 @@ def test_missing_atlas_report_is_an_empty_candidate_group(tmp_path: Path):
 
     assert session.current["atlas"] == "dddddddd"
     assert session.current["candidates"] == []
+
+
+@pytest.mark.parametrize("filter_name", ["exact", "all"])
+def test_review_save_rejects_algorithm_exact(tmp_path: Path, filter_name: str):
+    batch, resources = make_review_batch(tmp_path)
+    root_names = batch / "manifest/names.json"
+    root_names.parent.mkdir(parents=True)
+    root_names.write_bytes(b'{"cccccccc": "page-bbbbbbbb.png"}')
+    session = ReviewSession(batch, resources)
+    session.set_filter(filter_name)
+    if filter_name == "all":
+        session.move_atlas(1)
+
+    with pytest.raises(ValueError, match="exact"):
+        session.save_selection()
+
+    assert root_names.read_bytes() == b'{"cccccccc": "page-bbbbbbbb.png"}'
+    assert not (batch / "bbbbbbbb/manifest/names.json").exists()
+    assert session.progress["selections"] == {}
+
+
+def test_review_resume_finds_saved_atlas_within_filtered_items(tmp_path: Path):
+    batch, resources = make_review_batch(tmp_path)
+    summary_path = batch / "reports/summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["pairs"][0]["status"] = "exact"
+    summary["pairs"][1]["status"] = "needs_review"
+    extra = {**summary["pairs"][0], "atlas": "dddddddd", "status": "needs_review"}
+    summary["pairs"].append(extra)
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    report_dir = batch / "dddddddd/reports"
+    report_dir.mkdir(parents=True)
+    report = json.loads((batch / "aaaaaaaa/reports/spine-image-match.json").read_text(encoding="utf-8"))
+    (report_dir / "spine-image-match.json").write_text(json.dumps(report), encoding="utf-8")
+    session = ReviewSession(batch, resources)
+    session.set_filter("all")
+    session.move_atlas(1)
+    session.candidate_index = 1
+    session.save_selection()
+
+    resumed = ReviewSession(batch, resources)
+
+    assert resumed.filter == "needs_review"
+    assert resumed.selected_atlas == "bbbbbbbb"
+    assert resumed.selected_candidate == "cccccccc"
+    assert resumed.candidate_index == 1
+
+
+def test_review_preview_labels_are_stable_across_session_order(tmp_path: Path, monkeypatch):
+    batch, resources = make_review_batch(tmp_path)
+    for atlas in ("aaaaaaaa", "bbbbbbbb"):
+        report_path = batch / atlas / "reports/spine-image-match.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        old_page = report["page"]
+        report["page"] = "shared.png"
+        report_path.write_text(json.dumps(report), encoding="utf-8")
+        atlas_path = resources / f"raw/sample.npk/{atlas}.atlas"
+        atlas_path.write_text(atlas_path.read_text(encoding="utf-8").replace(old_page, "shared.png"), encoding="utf-8")
+
+    def fake_run(command, **kwargs):
+        if "query" in command:
+            return SimpleNamespace(returncode=0, stdout="Name\tDuration\nborn\t1.1\n")
+        target = Path(command[command.index("-o") + 1])
+        Image.new("RGBA", (10, 10), (255, 0, 0, 255)).save(target)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr("bwp_extractor.review.subprocess.run", fake_run)
+    first = ReviewSession(batch, resources, tmp_path / "viewer.exe")
+    first.set_filter("all")
+    first_frames = {first.selected_atlas: first.preview()}
+    first.move_atlas(1)
+    first_frames[first.selected_atlas] = first.preview()
+    second = ReviewSession(batch, resources, tmp_path / "viewer.exe")
+    second.set_filter("all")
+    second.move_atlas(1)
+    second_frames = {second.selected_atlas: second.preview()}
+    second.move_atlas(-1)
+    second_frames[second.selected_atlas] = second.preview()
+
+    assert first_frames == second_frames == {
+        "aaaaaaaa": "reports/previews/shared.png",
+        "bbbbbbbb": "reports/previews/shared_bbbbbbbb.png",
+    }
+
+
+def test_review_candidate_selection_navigation_and_save_stop_at_top12(tmp_path: Path):
+    batch, resources = make_review_batch(tmp_path)
+    session = ReviewSession(batch, resources)
+    session.current["candidates"] = [
+        {
+            "signature": f"{index:08x}", "bbox": [0, 0, 1, 1], "score": index,
+            "position_error": 0, "size_error": 0,
+        }
+        for index in range(13)
+    ]
+    session.candidate_index = 12
+
+    assert session.selected_candidate == "0000000b"
+    session.move_candidate(1)
+    assert session.candidate_index == 11
+    session.save_selection()
+    names = json.loads((batch / "aaaaaaaa/manifest/names.json").read_text(encoding="utf-8"))
+    assert names == {"0000000b": "page-aaaaaaaa.png"}
+    assert session.progress["selections"]["aaaaaaaa"]["selected_index"] == 11
+
+
+def test_review_status_includes_all_categories(tmp_path: Path):
+    batch, resources = make_review_batch(tmp_path)
+    summary_path = batch / "reports/summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    for atlas, status in (("dddddddd", "unsupported"), ("eeeeeeee", "error")):
+        summary["pairs"].append({
+            "archive": "sample.npk", "atlas": atlas, "skeleton": "skel",
+            "status": status, "selected": None, "error": None,
+        })
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    session = ReviewSession(batch, resources)
+
+    assert session.status == {
+        "selected": 0,
+        "remaining": 4,
+        "total": 4,
+        "needs_review": 1,
+        "exact": 1,
+        "unsupported": 1,
+        "error": 1,
+    }
+
+
+class TextVariable:
+    def set(self, value):
+        self.value = value
+
+
+def test_review_app_empty_refresh_destroys_stale_candidates():
+    child = SimpleNamespace(destroyed=False)
+    child.destroy = lambda: setattr(child, "destroyed", True)
+    app = ReviewApp.__new__(ReviewApp)
+    app.session = SimpleNamespace(filtered_items=[])
+    app.atlas_list = SimpleNamespace(delete=lambda *_: None)
+    app.candidates = SimpleNamespace(winfo_children=lambda: [child])
+    app.images = [object()]
+    app.status = TextVariable()
+
+    app.refresh()
+
+    assert child.destroyed
+    assert app.images == []
+    assert app.status.value == "没有匹配当前条件的 atlas"
+
+
+@pytest.mark.parametrize("method_name", ["save", "save_next"])
+@pytest.mark.parametrize("message", ["No atlas matches the current filter", "Algorithm exact mappings cannot be manually saved"])
+def test_review_app_save_errors_reach_status(method_name: str, message: str):
+    class FailingSession:
+        next_called = False
+
+        def save_selection(self):
+            raise ValueError(message)
+
+        def next_unreviewed(self):
+            self.next_called = True
+
+    app = ReviewApp.__new__(ReviewApp)
+    app.session = FailingSession()
+    app.status = TextVariable()
+    refreshed = []
+    app.refresh = lambda: refreshed.append(True)
+
+    getattr(app, method_name)()
+
+    assert app.status.value == message
+    assert not app.session.next_called
+    assert refreshed == []
+
+
+def test_review_app_shortcuts_ignore_search_inputs():
+    for widget_class in ("Entry", "TEntry", "TCombobox"):
+        event = SimpleNamespace(widget=SimpleNamespace(winfo_class=lambda: widget_class))
+        called = []
+        assert ReviewApp._shortcut(event, lambda: called.append(True)) is None
+        assert called == []
+    event = SimpleNamespace(widget=SimpleNamespace(winfo_class=lambda: "Listbox"))
+    called = []
+    ReviewApp._shortcut(event, lambda: called.append(True))
+    assert called == [True]
+
+
+def test_review_app_choose_candidate_clamps_to_top12():
+    app = ReviewApp.__new__(ReviewApp)
+    app.session = SimpleNamespace(
+        current={"candidates": [{} for _ in range(13)]},
+        candidate_index=0,
+    )
+    app.refresh = lambda: None
+
+    app.choose_candidate(12)
+
+    assert app.session.candidate_index == 11
+
+
+def test_review_app_preview_close_clears_references_and_ignores_stale_window():
+    class Window:
+        def __init__(self, exists):
+            self.exists = exists
+            self.destroy_calls = 0
+
+        def winfo_exists(self):
+            return self.exists
+
+        def destroy(self):
+            self.destroy_calls += 1
+            if not self.exists:
+                raise RuntimeError("invalid window")
+            self.exists = False
+
+    app = ReviewApp.__new__(ReviewApp)
+    window = Window(True)
+    app.preview_window = window
+    app.preview_image = object()
+    app._close_preview()
+    assert window.destroy_calls == 1
+    assert app.preview_window is None
+    assert app.preview_image is None
+
+    stale = Window(False)
+    app.preview_window = stale
+    app.preview_image = object()
+    app.images = []
+    root_destroyed = []
+    app.root = SimpleNamespace(destroy=lambda: root_destroyed.append(True))
+    app.close()
+    assert stale.destroy_calls == 0
+    assert app.preview_window is None
+    assert app.preview_image is None
+    assert root_destroyed == [True]
+
+
+def test_review_app_refresh_shows_design_details_and_hints(monkeypatch):
+    class Widget:
+        instances = []
+
+        def __init__(self, _parent, **kwargs):
+            self.kwargs = kwargs
+            self.instances.append(self)
+
+        def grid(self, **_kwargs):
+            pass
+
+        def configure(self, **_kwargs):
+            pass
+
+    class Button(Widget):
+        instances = []
+
+    class Label(Widget):
+        instances = []
+
+    monkeypatch.setattr(ReviewApp.refresh.__globals__["tk"], "Button", Button)
+    monkeypatch.setattr(ReviewApp.refresh.__globals__["ttk"], "Label", Label)
+    candidate = {
+        "signature": "dddddddd", "bbox": [2, 2, 6, 7], "score": 2,
+        "position_error": 1, "size_error": 1,
+    }
+    current = {
+        "atlas": "aaaaaaaa", "page": "page.png", "skeleton": "skel",
+        "status": "needs_review", "candidates": [candidate], "error": None,
+    }
+
+    def missing_image(_relative):
+        raise ValueError("no image")
+
+    app = ReviewApp.__new__(ReviewApp)
+    app.session = SimpleNamespace(
+        archive="sample.npk", filtered_items=[current], current=current,
+        index=0, candidate_index=0, progress={"selections": {}},
+        status={
+            "selected": 0, "remaining": 1, "total": 1, "needs_review": 1,
+            "exact": 1, "unsupported": 0, "error": 0,
+        },
+        shared_exact={"cccccccc": ["aaaaaaaa", "bbbbbbbb"]},
+        frequent_top_candidates=[{"signature": "dddddddd", "count": 3}],
+        _read_resource=missing_image,
+    )
+    app.atlas_list = SimpleNamespace(
+        delete=lambda *_: None, insert=lambda *_: None, selection_set=lambda *_: None,
+    )
+    app.candidates = SimpleNamespace(winfo_children=lambda: [])
+    app.images = []
+    app.status = TextVariable()
+
+    app.refresh()
+
+    header = "\n".join(label.kwargs["text"] for label in Label.instances)
+    assert "page.png" in header
+    assert "skel" in header
+    assert "needs_review" in header
+    details = Button.instances[0].kwargs["text"]
+    for expected in ("dddddddd", "bbox=[2, 2, 6, 7]", "position_error=1", "size_error=1", "score=2"):
+        assert expected in details
+    for expected in ("needs_review 1", "exact 1", "unsupported 0", "error 0", "共享 exact", "cccccccc", "高频", "dddddddd"):
+        assert expected in app.status.value

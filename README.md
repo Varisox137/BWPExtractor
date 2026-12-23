@@ -83,6 +83,25 @@ uv run bwp-extractor spine-match-batch output/animation-spine-hero1_20261222_041
 
 每个 atlas 在独立子目录生成报告，`reports/summary.json` 汇总 `exact / needs_review / unmatched / unsupported / skipped / error`。`eligible = exact + needs_review + unmatched`，`exact_rate = exact / eligible`，因此 skipped 和几何 unsupported 不会进入命中率分母。合并 `manifest/names.json` 只包含 exact 项；批量存在 error 时保留旧合并映射，无错误且无 exact 时才移除它。单项 error 不中断后续 atlas，但使命令返回 1。批量结果仍是候选与映射，不是完整动画；完整动画仍需 extract 和 SpineViewer 验证。
 
+`dedup_output.py` 对已有输出按 SHA-256 去重，默认根目录为 `output`，也可显式指定：
+
+```bash
+uv run python scripts/dedup_output.py output
+```
+
+仅扫描 `animation-*`、`spine-batch-*`、`spine-verify-*` 中的普通文件，不跟随符号链接。相同内容通过同卷硬链接共享 inode，路径、目录结构和清单均保留；替换前复核 canonical 与目标内容，替换后验证内容及设备号/inode，失败时恢复原目标并继续其他项。统计与单项错误写入 `reports/dedup.json`，存在错误时命令返回 1；第二次运行应没有新增 relink 或节省空间。
+
+`review_spine.py` 提供 Tkinter 候选复核界面：
+
+```bash
+uv run python scripts/review_spine.py output/spine-batch-hero1 \
+  --resources output/animation-spine-hero1_20261222_041656
+```
+
+可用 `--spine-viewer` 指定 SpineViewerCLI。`←/→` 切换 atlas，`↑/↓` 在前 12 个候选中移动，`Enter` 保存当前选择，`Ctrl+S` 保存并跳到下一未复核组，`Space` 生成预览，`F` 循环状态过滤。搜索框和过滤器获得焦点时，普通文本与方向键输入不触发全局快捷键。
+
+人工保存写当前 atlas 的 `<atlas>/manifest/names.json`，并在 `reports/review-progress.json` 记为 `selected`；batch 根 `manifest/names.json` 始终保留算法 `exact` 映射，人工保存不会修改它，也不能对 `exact` 项执行。算法 `exact` 表示唯一精确几何匹配，人工 `selected` 表示用户明确确认；预览成功不会自动记为 `selected`。共享页名按稳定顺序消歧，重启后恢复同一 atlas、候选和预览标签。
+
 `verify_spine_batch.py` 对批量 exact 做自动验收：
 
 ```bash
@@ -128,7 +147,9 @@ uv run python scripts/verify_spine_batch.py output/spine-batch-hero1 \
 
 三个包的唯一 atlas/skeleton 配对分别为 214、363、277，总计 854，且无重复 skeleton 认领；另有 67 个歧义组。921 条恢复动画清单全部为 `incomplete`，因为缺少可靠页面贴图关联。854 是唯一配对数，不是完整动画数。`spine.npk` 的 3812 项全部成功，948 个唯一配对；`scenerio.npk` 的 1575 项全部成功，239 个唯一配对。上述未匹配贴图的条目均保持 `incomplete` 和 `unresolved`。
 
-小规模贴图实验中，`17709` 的首选候选 `d41f1db8` 得分 5，次优为 34。人工确认后生成的资源组包含 atlas、skel 和 PNG，动画清单为 `complete`；SpineViewer 查询到 `born` 动画（1.1 秒），实际 PNG 导出和贴图检查通过。这证明一个完整 Spine 样本已恢复，但不代表其他近似候选可以自动接受。
+小规模贴图实验中，`17709` 的首选候选 `d41f1db8` 得分 5，次优为 34。人工确认后生成的资源组包含 atlas、skel 和 PNG，动画清单为 `complete`；SpineViewer 查询到 `born` 动画（1.1 秒），实际 PNG 导出和贴图检查通过。复核 GUI 的真实保存、重启恢复与 `17709` 的 `born` 预览也已验收。这证明一个完整 Spine 样本已恢复，但不代表其他近似候选可以自动接受。
+
+真实输出首轮去重验收为 31461 files、11301 unique_hashes、15710 relinked_files、9635022230 reclaimable_bytes，`errors=[]`；第二轮 `relinked_files=0`、`reclaimable_bytes=0`、`errors=[]`，确认硬链接去重幂等。
 
 单区域批量复扫共覆盖 319 个 eligible atlas：hero1 为 41（exact 2）、hero2 为 93（exact 5）、hero3 为 67（exact 19）、spine 为 100（exact 22）、scenerio 为 18（exact 3）。合计 exact 51，整体 exact_rate 约 15.99%，五包 error 均为 0；对应耗时约为 100、222、209、339、201 秒。exact 只表示唯一精确几何匹配，不等于完整可播放动画，仍需 extract 和 SpineViewer 验证。
 

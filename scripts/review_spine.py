@@ -18,20 +18,31 @@ class ReviewApp:
         self.root.configure(bg="#f7f8fa")
         self.images = []
         self.preview_window = None
+        self.preview_image = None
         self.status = tk.StringVar()
         self.filter_text = tk.StringVar(value="needs_review")
         self.search_text = tk.StringVar()
         self._build()
-        self.root.bind("<Left>", lambda _: self.move_atlas(-1))
-        self.root.bind("<Right>", lambda _: self.move_atlas(1))
-        self.root.bind("<Up>", lambda _: self.move_candidate(-1))
-        self.root.bind("<Down>", lambda _: self.move_candidate(1))
-        self.root.bind("<Return>", lambda _: self.save())
-        self.root.bind("<Control-s>", lambda _: self.save_next())
-        self.root.bind("<space>", lambda _: self.preview())
-        self.root.bind("f", lambda _: self.cycle_filter())
+        shortcuts = (
+            ("<Left>", lambda: self.move_atlas(-1)),
+            ("<Right>", lambda: self.move_atlas(1)),
+            ("<Up>", lambda: self.move_candidate(-1)),
+            ("<Down>", lambda: self.move_candidate(1)),
+            ("<Return>", self.save),
+            ("<Control-s>", self.save_next),
+            ("<space>", self.preview),
+            ("f", self.cycle_filter),
+        )
+        for key, action in shortcuts:
+            self.root.bind(key, lambda event, action=action: self._shortcut(event, action))
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.refresh()
+
+    @staticmethod
+    def _shortcut(event, action):
+        if event.widget.winfo_class() in {"Entry", "TEntry", "TCombobox"}:
+            return None
+        return action()
 
     def _build(self) -> None:
         top = ttk.Frame(self.root, padding=12)
@@ -64,6 +75,9 @@ class ReviewApp:
 
     def refresh(self) -> None:
         self.atlas_list.delete(0, "end")
+        for child in self.candidates.winfo_children():
+            child.destroy()
+        self.images.clear()
         items = self.session.filtered_items
         for index, item in enumerate(items):
             marker = "✓" if item["atlas"] in self.session.progress["selections"] else " "
@@ -72,10 +86,11 @@ class ReviewApp:
             self.status.set("没有匹配当前条件的 atlas")
             return
         self.atlas_list.selection_set(self.session.index)
-        for child in self.candidates.winfo_children():
-            child.destroy()
         current = self.session.current
-        self.images.clear()
+        ttk.Label(
+            self.candidates,
+            text=f"page: {current['page']} · skeleton: {current['skeleton']} · status: {current['status']}",
+        ).grid(row=0, column=0, columnspan=4, padx=8, pady=(8, 0), sticky="w")
         for index, candidate in enumerate(current["candidates"][:12]):
             signature = candidate["signature"]
             try:
@@ -88,22 +103,38 @@ class ReviewApp:
                 self.images.append(photo)
             except (OSError, ValueError):
                 photo = None
+            details = (
+                f"{signature}\nscore={candidate['score']} · bbox={candidate['bbox']}\n"
+                f"position_error={candidate['position_error']} · size_error={candidate['size_error']}"
+            )
             button = tk.Button(
-                self.candidates, text=f"{signature}\nscore={candidate['score']}",
+                self.candidates, text=details,
                 image=photo, compound="top", wraplength=220, justify="center",
                 font=("Consolas", 9), bg="white", fg="#17212b",
                 activebackground="#d9a441", activeforeground="#17212b",
                 highlightthickness=2, highlightbackground="#d9a441",
                 command=lambda i=index: self.choose_candidate(i),
             )
-            button.grid(row=index // 4, column=index % 4, padx=8, pady=8, sticky="nsew")
+            button.grid(row=index // 4 + 1, column=index % 4, padx=8, pady=8, sticky="nsew")
             if index == self.session.candidate_index:
                 button.configure(highlightcolor="#d9a441", background="#fff7e6")
         status = self.session.status
-        self.status.set(
+        summary = (
             f"已选 {status['selected']} · 未选 {status['remaining']} · 总计 {status['total']}"
-            + (f" · {current['error']}" if current.get("error") else "")
+            f" · needs_review {status['needs_review']} · exact {status['exact']}"
+            f" · unsupported {status['unsupported']} · error {status['error']}"
         )
+        shared = self.session.shared_exact
+        if shared:
+            summary += " · 共享 exact: " + ", ".join(
+                f"{signature}×{len(atlases)}" for signature, atlases in list(shared.items())[:3]
+            )
+        frequent = [item for item in self.session.frequent_top_candidates if item["count"] > 1]
+        if frequent:
+            summary += " · 高频 top1: " + ", ".join(
+                f"{item['signature']}×{item['count']}" for item in frequent[:3]
+            )
+        self.status.set(summary + (f" · {current['error']}" if current.get("error") else ""))
 
     def move_atlas(self, delta: int) -> None:
         self.session.move_atlas(delta)
@@ -114,7 +145,11 @@ class ReviewApp:
         self.refresh()
 
     def choose_candidate(self, index: int) -> None:
-        self.session.candidate_index = index
+        count = min(len(self.session.current["candidates"]), 12)
+        if not count:
+            self.status.set("No candidates for current atlas")
+            return
+        self.session.candidate_index = max(0, min(index, count - 1))
         self.refresh()
 
     def select_atlas(self, _event=None) -> None:
@@ -140,11 +175,19 @@ class ReviewApp:
         self.set_filter()
 
     def save(self) -> None:
-        self.session.save_selection()
+        try:
+            self.session.save_selection()
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.status.set(str(exc))
+            return
         self.refresh()
 
     def save_next(self) -> None:
-        self.session.save_selection()
+        try:
+            self.session.save_selection()
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.status.set(str(exc))
+            return
         self.session.next_unreviewed()
         self.refresh()
 
@@ -154,18 +197,24 @@ class ReviewApp:
         except (OSError, ValueError, RuntimeError) as exc:
             self.status.set(str(exc))
             return
-        if self.preview_window is not None:
-            self.preview_window.destroy()
+        self._close_preview()
         self.preview_window = tk.Toplevel(self.root)
         self.preview_window.title(f"预览 · {self.session.selected_atlas}")
+        self.preview_window.protocol("WM_DELETE_WINDOW", self._close_preview)
         with Image.open(self.session.batch / frame) as source:
             photo = ImageTk.PhotoImage(source)
-        self.images.append(photo)
+        self.preview_image = photo
         ttk.Label(self.preview_window, image=photo).pack()
 
+    def _close_preview(self) -> None:
+        window = self.preview_window
+        self.preview_window = None
+        self.preview_image = None
+        if window is not None and window.winfo_exists():
+            window.destroy()
+
     def close(self) -> None:
-        if self.preview_window is not None:
-            self.preview_window.destroy()
+        self._close_preview()
         self.images.clear()
         self.root.destroy()
 

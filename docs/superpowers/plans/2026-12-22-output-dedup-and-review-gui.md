@@ -152,7 +152,7 @@ git push
 - Modify: `README.md`
 - Modify: `docs/superpowers/plans/2026-12-22-output-dedup-and-review-gui.md`
 
-- [ ] **Step 1: 执行真实去重**
+- [x] **Step 1: 执行真实去重**
 
 ```bash
 uv run python scripts/dedup_output.py output
@@ -160,7 +160,9 @@ uv run python scripts/dedup_output.py output
 
 记录文件数、unique_hashes、relinked_files、reclaimable_bytes 和 errors。逐项抽查所有被 relink 路径存在、inode 与 canonical 一致且 SHA-256 不变。再次运行，第二次 relink/reclaim 必须为 0。
 
-- [ ] **Step 2: 启动并验证 GUI**
+验收记录：首轮 31461 files、11301 unique_hashes、15710 relinked_files、9635022230 reclaimable_bytes、errors=[]；第二轮 relinked_files=0、reclaimable_bytes=0、errors=[]。
+
+- [x] **Step 2: 启动并验证 GUI**
 
 ```bash
 uv run python scripts/review_spine.py output/spine-batch-hero1 \
@@ -169,11 +171,15 @@ uv run python scripts/review_spine.py output/spine-batch-hero1 \
 
 验证 atlas 切换、候选缩略图、Ctrl+S 保存并下一组、Space 预览、进度恢复和同页名消歧。关闭 GUI 后检查 `reports/review-progress.json` 和 names.json 不含未选择项。
 
-- [ ] **Step 3: 更新 README 并全量验收**
+验收记录：真实 GUI 保存、恢复及 `17709` 的 `born` 预览已验证；最终审查修复另以合成数据覆盖 atlas 子目录 names、根 exact 映射不变、exact 禁止保存、top12、稳定标签与预览生命周期。
+
+- [x] **Step 3: 更新 README 并全量验收**
 
 写明去重命令、硬链接语义、GUI 键位和人工 selected 与算法 exact 的区别。运行 `uv run pytest -q`、`git diff --check` 和 `git status --short`，确认 output/.tools/progress 未入库。
 
-- [ ] **Step 4: 提交文档**
+验收记录：最终审查聚焦测试 `uv run pytest -q tests/test_dedup.py tests/test_review.py` 为 28 passed、1 skipped（目录符号链接权限）；全量 `uv run pytest -q` 为 251 passed、1 skipped，`git diff --check` 通过。
+
+- [x] **Step 4: 提交文档**
 
 ```bash
 git add README.md docs/superpowers/plans/2026-12-22-output-dedup-and-review-gui.md
