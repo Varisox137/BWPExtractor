@@ -98,9 +98,9 @@ uv run python scripts/review_spine.py output/spine-batch-hero1 \
   --resources output/animation-spine-hero1_20261222_041656
 ```
 
-可用 `--spine-viewer` 指定 SpineViewerCLI。`←/→` 切换 atlas，`↑/↓` 在前 12 个候选中移动，`Enter` 保存当前选择，`Ctrl+S` 保存并跳到下一未复核组，`Space` 生成预览，`F` 循环状态过滤。搜索框和过滤器获得焦点时，普通文本与方向键输入不触发全局快捷键。
+可用 `--spine-viewer` 指定 SpineViewerCLI，`--spine-viewer-gui` 指定 SpineViewer GUI（默认为 CLI 同目录的 `SpineViewer.exe`）。`←/→` 切换 atlas，`↑/↓` 在前 12 个候选中移动，`Enter` 保存当前选择，`Ctrl+S` 保存并跳到下一未复核组，`Space` 生成首帧预览，`P` 或顶部“播放当前候选”按钮用 SpineViewer GUI 播放当前候选，`F` 循环状态过滤。搜索框和过滤器获得焦点时，普通文本与方向键输入不触发全局快捷键。
 
-人工保存写当前 atlas 的 `<atlas>/manifest/names.json`，并在 `reports/review-progress.json` 记为 `selected`；batch 根 `manifest/names.json` 始终保留算法 `exact` 映射，人工保存不会修改它，也不能对 `exact` 项执行。算法 `exact` 表示唯一精确几何匹配，人工 `selected` 表示用户明确确认；预览成功不会自动记为 `selected`。共享页名按稳定顺序消歧，重启后恢复同一 atlas、候选和预览标签。
+播放会自动完成当前候选组包并非阻塞启动 SpineViewer，不写 names、不改 selected、不跳组，也不关闭首帧预览；状态栏只表示已发起加载请求。重复播放会在 SpineViewer 中加载并选中新模型，旧模型由查看器自身管理；SpineViewer 的快速预览模式会忽略外部添加，使用该功能时应切回普通模式。人工保存写当前 atlas 的 `<atlas>/manifest/names.json`，并在 `reports/review-progress.json` 记为 `selected`；batch 根 `manifest/names.json` 始终保留算法 `exact` 映射，人工保存不会修改它，也不能对 `exact` 项执行。算法 `exact` 表示唯一精确几何匹配，人工 `selected` 表示用户明确确认；预览或播放成功不会自动记为 `selected`。共享页名按稳定顺序消歧，重启后恢复同一 atlas、候选和预览标签。
 
 `verify_spine_batch.py` 对批量 exact 做自动验收：
 

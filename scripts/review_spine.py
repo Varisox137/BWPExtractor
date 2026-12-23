@@ -31,6 +31,7 @@ class ReviewApp:
             ("<Return>", self.save),
             ("<Control-s>", self.save_next),
             ("<space>", self.preview),
+            ("p", self.play),
             ("f", self.cycle_filter),
         )
         for key, action in shortcuts:
@@ -48,7 +49,10 @@ class ReviewApp:
         top = ttk.Frame(self.root, padding=12)
         top.pack(fill="x")
         ttk.Label(top, text=self.session.archive, font=("Microsoft YaHei UI", 16, "bold")).pack(side="left")
-        ttk.Label(top, text="Ctrl+S 保存并下一组 · Space 预览 · F 过滤", foreground="#53616f").pack(side="right")
+        play_button = ttk.Button(top, text="播放当前候选 (P)", command=self.play)
+        play_button.pack(side="right", padx=(8, 0))
+        play_button.bind("<space>", self._preview_from_button)
+        ttk.Label(top, text="Ctrl+S 保存并下一组 · Space 首帧 · F 过滤", foreground="#53616f").pack(side="right")
         body = ttk.Frame(self.root, padding=(12, 0, 12, 12))
         body.pack(fill="both", expand=True)
         left = ttk.Frame(body, width=280)
@@ -191,6 +195,18 @@ class ReviewApp:
         self.session.next_unreviewed()
         self.refresh()
 
+    def play(self) -> None:
+        try:
+            skel = self.session.play()
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.status.set(str(exc))
+            return
+        self.status.set(f"已请求 SpineViewer 加载 · {skel.name}")
+
+    def _preview_from_button(self, _event):
+        self.preview()
+        return "break"
+
     def preview(self) -> None:
         try:
             frame = self.session.preview()
@@ -224,8 +240,9 @@ def main(argv=None) -> int:
     parser.add_argument("batch", type=Path)
     parser.add_argument("--resources", type=Path)
     parser.add_argument("--spine-viewer", type=Path)
+    parser.add_argument("--spine-viewer-gui", type=Path)
     args = parser.parse_args(argv)
-    session = ReviewSession(args.batch, args.resources, args.spine_viewer)
+    session = ReviewSession(args.batch, args.resources, args.spine_viewer, args.spine_viewer_gui)
     app = ReviewApp(session)
     app.root.mainloop()
     return 0

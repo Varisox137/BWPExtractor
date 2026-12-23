@@ -123,6 +123,105 @@ def test_review_preview_requires_resources(tmp_path: Path):
         session.preview()
 
 
+def test_review_play_launches_gui_with_selected_candidate(tmp_path: Path, monkeypatch):
+    batch, resources = make_review_batch(tmp_path)
+    cli = tmp_path / "SpineViewerCLI.exe"
+    gui = tmp_path / "SpineViewer.exe"
+    cli.write_bytes(b"cli")
+    gui.write_bytes(b"gui")
+    selected = resources / "converted/sample.npk/cccccccc.png"
+    selected.write_bytes(b"selected-candidate")
+    calls = []
+
+    def fake_popen(command, **kwargs):
+        calls.append((command, kwargs))
+        return SimpleNamespace()
+
+    monkeypatch.setattr("bwp_extractor.review.subprocess.Popen", fake_popen)
+    session = ReviewSession(batch, resources, cli)
+    session.candidate_index = 1
+
+    skel = session.play()
+
+    assert calls[0][0] == [str(gui), str(skel)]
+    assert calls[0][1]["cwd"] == gui.parent
+    assert calls[0][1]["stdin"] is not None
+    assert (skel.parent / "page-aaaaaaaa.png").read_bytes() == b"selected-candidate"
+    assert session.progress["selections"] == {}
+    assert not (batch / "aaaaaaaa/manifest/names.json").exists()
+
+    other = resources / "converted/sample.npk/dddddddd.png"
+    other.write_bytes(b"other-candidate")
+    session.candidate_index = 0
+    second_skel = session.play()
+    assert second_skel == skel
+    assert len(calls) == 2
+    assert (second_skel.parent / "page-aaaaaaaa.png").read_bytes() == b"other-candidate"
+
+
+def test_review_play_honors_gui_override(tmp_path: Path, monkeypatch):
+    batch, resources = make_review_batch(tmp_path)
+    gui = tmp_path / "custom-viewer.exe"
+    gui.write_bytes(b"gui")
+    calls = []
+    monkeypatch.setattr(
+        "bwp_extractor.review.subprocess.Popen",
+        lambda command, **kwargs: calls.append(command),
+    )
+    session = ReviewSession(batch, resources, tmp_path / "viewer.exe", gui)
+
+    skel = session.play()
+
+    assert calls == [[str(gui), str(skel)]]
+
+
+def test_review_play_requires_gui(tmp_path: Path):
+    batch, resources = make_review_batch(tmp_path)
+    missing = tmp_path / "missing-SpineViewer.exe"
+    session = ReviewSession(batch, resources, tmp_path / "viewer.exe", missing)
+
+    with pytest.raises(ValueError, match="SpineViewer GUI"):
+        session.play()
+
+    assert "SpineViewer GUI" in session.current["error"]
+
+
+def test_review_play_without_resources_names_playback(tmp_path: Path):
+    batch, _ = make_review_batch(tmp_path)
+    session = ReviewSession(batch)
+
+    with pytest.raises(ValueError, match="playback"):
+        session.play()
+
+
+def test_review_app_play_reports_success_and_error():
+    app = ReviewApp.__new__(ReviewApp)
+    app.session = SimpleNamespace(play=lambda: Path("17709.skel"))
+    app.status = TextVariable()
+
+    app.play()
+
+    assert "17709.skel" in app.status.value
+    assert "请求" in app.status.value
+
+    def fail():
+        raise OSError("launch failed")
+
+    app.session = SimpleNamespace(play=fail)
+    app.play()
+    assert app.status.value == "launch failed"
+
+
+def test_review_app_button_space_only_previews():
+    app = ReviewApp.__new__(ReviewApp)
+    calls = []
+    app.preview = lambda: calls.append("preview")
+    app.play = lambda: calls.append("play")
+
+    assert app._preview_from_button(None) == "break"
+    assert calls == ["preview"]
+
+
 def test_tkinter_dependencies_available():
     import tkinter
     from PIL import ImageTk

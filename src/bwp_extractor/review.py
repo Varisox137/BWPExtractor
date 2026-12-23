@@ -13,13 +13,20 @@ from bwp_extractor.spine import build_spine_bundle, recovered_label
 
 
 class ReviewSession:
-    def __init__(self, batch: Path, resources: Path | None = None, viewer: Path | None = None):
+    def __init__(
+        self,
+        batch: Path,
+        resources: Path | None = None,
+        viewer: Path | None = None,
+        viewer_gui: Path | None = None,
+    ):
         self.batch = batch
         self.resources = resources
         self.viewer = viewer or (
             Path(__file__).resolve().parents[2]
             / ".tools/SpineViewer/SpineViewerCLI.exe"
         )
+        self.viewer_gui = viewer_gui or self.viewer.with_name("SpineViewer.exe")
         self.store = OutputStore(batch)
         self.archive = self._load_summary()["archive"]
         self.items = self._load_items()
@@ -143,7 +150,7 @@ class ReviewSession:
 
     def _read_resource(self, relative: str) -> Path:
         if self.resources is None:
-            raise ValueError("Resources are required for preview")
+            raise ValueError("Resources are required for preview or playback")
         root = self.resources.resolve()
         target = root.joinpath(*Path(relative).parts).resolve()
         if root not in target.parents or not target.is_file():
@@ -157,29 +164,50 @@ class ReviewSession:
             raise ValueError(f"Invalid preview resource: {relative}")
         return target
 
-    def preview(self) -> str:
+    def _candidate_bundle(self) -> tuple[Path, Path, str]:
         if self.resources is None:
-            raise ValueError("Resources are required for preview")
+            raise ValueError("Resources are required for preview or playback")
+        atlas = self.selected_atlas
+        selected = self.selected_candidate
+        archive = self.archive
+        atlas_path = self._read_resource(f"raw/{archive}/{atlas}.atlas")
+        skeleton_path = self._read_resource(f"raw/{archive}/{self.current['skeleton']}.binary")
+        image_path = self._read_resource(f"converted/{archive}/{selected}.png")
+        label = self.recovered_labels[atlas]
+        bundle = build_spine_bundle(
+            self.store, f"{label}.atlas", atlas_path.read_bytes(), {
+                f"{label}.atlas": atlas_path,
+                f"{label}.skel": skeleton_path,
+                self.current["page"]: image_path,
+            },
+        )
+        if bundle.missing:
+            raise ValueError(f"Incomplete Spine bundle: {', '.join(bundle.missing)}")
+        paths = [self._output_path(relative) for relative in bundle.files]
+        skel = next(path for path in paths if path.suffix == ".skel")
+        bundled_atlas = next(path for path in paths if path.suffix == ".atlas")
+        return skel, bundled_atlas, label
+
+    def play(self) -> Path:
         try:
-            atlas = self.selected_atlas
-            selected = self.selected_candidate
-            archive = self.archive
-            atlas_path = self._read_resource(f"raw/{archive}/{atlas}.atlas")
-            skeleton_path = self._read_resource(f"raw/{archive}/{self.current['skeleton']}.binary")
-            image_path = self._read_resource(f"converted/{archive}/{selected}.png")
-            label = self.recovered_labels[atlas]
-            bundle = build_spine_bundle(
-                self.store, f"{label}.atlas", atlas_path.read_bytes(), {
-                    f"{label}.atlas": atlas_path,
-                    f"{label}.skel": skeleton_path,
-                    self.current["page"]: image_path,
-                },
+            skel, _, _ = self._candidate_bundle()
+            if not self.viewer_gui.is_file():
+                raise ValueError(f"SpineViewer GUI not found: {self.viewer_gui}")
+            subprocess.Popen(
+                [str(self.viewer_gui), str(skel)],
+                cwd=self.viewer_gui.parent,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
             )
-            if bundle.missing:
-                raise ValueError(f"Incomplete preview: {', '.join(bundle.missing)}")
-            paths = [self._output_path(relative) for relative in bundle.files]
-            skel = next(path for path in paths if path.suffix == ".skel")
-            bundled_atlas = next(path for path in paths if path.suffix == ".atlas")
+            return skel
+        except Exception as exc:
+            self.current["error"] = f"{type(exc).__name__}: {exc}"
+            raise
+
+    def preview(self) -> str:
+        try:
+            skel, bundled_atlas, label = self._candidate_bundle()
             query = subprocess.run(
                 [str(self.viewer), "query", str(skel), "--animation"],
                 capture_output=True, text=True,
