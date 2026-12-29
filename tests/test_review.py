@@ -142,7 +142,7 @@ def test_review_play_launches_gui_with_selected_candidate(tmp_path: Path, monkey
         return SimpleNamespace()
 
     monkeypatch.setattr("bwp_extractor.review.subprocess.Popen", fake_popen)
-    session = ReviewSession(batch, resources, cli)
+    session = ReviewSession(batch, resources, cli, unpremultiply=False)
     session.candidate_index = 1
 
     skel = session.play()
@@ -701,3 +701,39 @@ def test_review_app_select_atlas_restores_saved_candidate():
 
     assert app.session.index == 0
     assert app.session.candidate_index == 1
+
+
+def test_review_preview_unpremultiplies_pma_candidate_and_can_disable(tmp_path: Path, monkeypatch):
+    batch, resources = make_review_batch(tmp_path)
+    candidate = resources / "converted/sample.npk/dddddddd.png"
+    pma = Image.new("RGBA", (8, 8))
+    pixels = []
+    for index in range(64):
+        alpha = 32 + (index % 16) * 8
+        base = (255, 200, 100) if index < 8 else (200, 100, 50)
+        pixels.append((*[round(channel * alpha / 255) for channel in base], alpha))
+    pma.putdata(pixels)
+    pma.save(candidate)
+    source_pixel = pma.getpixel((0, 0))
+
+    def fake_run(command, **kwargs):
+        if "query" in command:
+            return SimpleNamespace(returncode=0, stdout="Name\tDuration\nborn\t1.1\n")
+        target = Path(command[command.index("-o") + 1])
+        Image.new("RGBA", (10, 10), (255, 0, 0, 255)).save(target)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr("bwp_extractor.review.subprocess.run", fake_run)
+    viewer = tmp_path / "viewer.exe"
+    session = ReviewSession(batch, resources, viewer)
+
+    session.preview()
+
+    bundled = batch / "curated/spine/page-aaaaaaaa/page-aaaaaaaa.png"
+    with Image.open(bundled) as image:
+        assert image.convert("RGBA").getpixel((0, 0))[0] == 255
+
+    disabled = ReviewSession(batch, resources, viewer, unpremultiply=False)
+    disabled.preview()
+    with Image.open(bundled) as image:
+        assert image.convert("RGBA").getpixel((0, 0)) == source_pixel

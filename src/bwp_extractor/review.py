@@ -8,6 +8,7 @@ import tempfile
 
 from PIL import Image
 
+from bwp_extractor.alpha import normalize_straight_alpha
 from bwp_extractor.output import OutputStore
 from bwp_extractor.spine import build_spine_bundle, recovered_label
 
@@ -19,9 +20,11 @@ class ReviewSession:
         resources: Path | None = None,
         viewer: Path | None = None,
         viewer_gui: Path | None = None,
+        unpremultiply: bool = True,
     ):
         self.batch = batch
         self.resources = resources
+        self.unpremultiply = unpremultiply
         self.viewer = viewer or (
             Path(__file__).resolve().parents[2]
             / ".tools/SpineViewer/SpineViewerCLI.exe"
@@ -201,6 +204,10 @@ class ReviewSession:
         atlas_path = self._read_resource(f"raw/{archive}/{atlas}.atlas")
         skeleton_path = self._read_resource(f"raw/{archive}/{self.current['skeleton']}.binary")
         image_path = self._read_resource(f"converted/{archive}/{selected}.png")
+        if self.unpremultiply:
+            image_path, _ = normalize_straight_alpha(
+                image_path, self.store, f"normalized/spine/{archive}"
+            )
         label = self.recovered_labels[atlas]
         bundle = build_spine_bundle(
             self.store, f"{label}.atlas", atlas_path.read_bytes(), {

@@ -116,6 +116,8 @@ uv run python scripts/review_spine.py output/spine-multi-match-spine \
 
 程序按单项报告自动识别单区域或多区域格式。多区域候选显示 `missing/matched/region_error/outside`，单区域仍显示 `score/bbox/position_error/size_error`。两种格式都默认高亮 top1，但只有明确保存才记录人工选择，不会把第一名自动记为 selected 或 probable。默认 `needs_review` 只列尚未人工确认的条目；已保存项移入下拉框的 `saved`，并在其中恢复当时选择的候选，算法状态本身不改写。
 
+Spine 组包默认检测高置信度的预乘 alpha PNG，并转换为直通 alpha 后再预览或播放，减少人体小部件的灰黑晕边。派生图按源 SHA-256 缓存到 `normalized/spine/<archive>/`，原始 raw、converted 和 manifest 不变；`--no-unpremultiply` 可关闭该处理。检测要求足够多的半透明像素、至少 16 种 alpha、至少 99% 满足 `max(RGB)<=alpha`、至少 5% 接近饱和比例、RGB/alpha 中位数不超过 0.9，且全透明像素至少 99% 为黑色，避免把暗色直通图误判为预乘。
+
 可用 `--spine-viewer` 指定 SpineViewerCLI，`--spine-viewer-gui` 指定 SpineViewer GUI（默认为 CLI 同目录的 `SpineViewer.exe`）。`←/→` 切换 atlas，`↑/↓` 在前 12 个候选中移动，`Enter` 保存当前选择，`Ctrl+S` 保存并跳到下一未复核组，`Space` 生成首帧预览，`P` 或顶部“播放当前候选”按钮用 SpineViewer GUI 播放当前候选，`F` 循环状态过滤。搜索框和过滤器获得焦点时，普通文本与方向键输入不触发全局快捷键。
 
 播放会自动完成当前候选组包并非阻塞启动 SpineViewer，不写 names、不改 selected、不跳组，也不关闭首帧预览；状态栏只表示已发起加载请求。重复播放会在 SpineViewer 中加载并选中新模型，旧模型由查看器自身管理；SpineViewer 的快速预览模式会忽略外部添加，使用该功能时应切回普通模式。人工保存写当前 atlas 的 `<atlas>/manifest/names.json`，并在 `reports/review-progress.json` 记为 `selected`；batch 根 `manifest/names.json` 始终保留算法 `exact` 映射，人工保存不会修改它，也不能对 `exact` 项执行。算法 `exact` 表示唯一精确几何匹配，人工 `selected` 表示用户明确确认；预览或播放成功不会自动记为 `selected`。共享页名按稳定顺序消歧，预览标签在重启后保持稳定；重启默认进入首个未复核项，`saved` 中恢复当时选择的候选。

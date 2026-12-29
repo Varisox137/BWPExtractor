@@ -251,8 +251,12 @@ def main(argv=None) -> int:
     parser.add_argument("--resources", type=Path)
     parser.add_argument("--spine-viewer", type=Path)
     parser.add_argument("--spine-viewer-gui", type=Path)
+    parser.add_argument("--no-unpremultiply", action="store_true")
     args = parser.parse_args(argv)
-    session = ReviewSession(args.batch, args.resources, args.spine_viewer, args.spine_viewer_gui)
+    session = ReviewSession(
+        args.batch, args.resources, args.spine_viewer, args.spine_viewer_gui,
+        unpremultiply=not args.no_unpremultiply,
+    )
     app = ReviewApp(session)
     app.root.mainloop()
     return 0

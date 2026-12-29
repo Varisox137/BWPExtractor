@@ -12,8 +12,9 @@ hero2 `28105` 的 ASTC RGBA 贴图中，99.84% 半透明像素满足 `max(RGB) <
 
 ## 识别与转换
 
-- 至少 32 个半透明像素，否则不自动处理。
+- 至少 32 个半透明像素和 16 种半透明 alpha，否则不自动处理。
 - `max(RGB) <= alpha` 的半透明像素比例至少 99%。
+- 至少 5% 半透明像素满足 `max(RGB)/alpha >= 0.95`，排除均匀暗色直通图。
 - 半透明像素 `max(RGB)/alpha` 的中位数不超过 0.9，避免把本身较暗的直通图误判为预乘。
 - 若存在全透明像素，至少 99% 必须为黑色 RGB=0。
 - 满足全部条件才转换：`RGB' = round(RGB * 255 / alpha)`，每通道截断到 255，alpha 不变；全透明像素保持 RGBA=0。
@@ -22,7 +23,8 @@ hero2 `28105` 的 ASTC RGBA 贴图中，99.84% 半透明像素满足 `max(RGB) <
 ## 缓存与边界
 
 - 按源文件 SHA-256 在批次 `normalized/spine/<archive>/<sha256>.png` 缓存；源内容变化产生新路径，不覆盖旧语义。
-- 使用 OutputStore 原子写入；缓存只含派生 PNG，不写名称映射或人工进度。
+- 使用 OutputStore 原子写入；缓存只含派生 PNG，不写名称映射或人工进度。缓存读取先验证 PNG，损坏时自动重建。源哈希和解码使用同一字节快照。
+- 比例统计使用紧凑直方图，像素转换使用 bytearray，避免全尺寸 Python float/元组列表造成高内存峰值。
 - ReviewSession 默认开启，`review_spine.py --no-unpremultiply` 可关闭。
 - 本批只接入复核/预览/播放，不全局重写 TextureConverter，不自动处理其他 UI 或原始资源。
 

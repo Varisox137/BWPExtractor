@@ -1,0 +1,92 @@
+from hashlib import sha256
+import io
+from pathlib import Path
+
+from PIL import Image
+
+from bwp_extractor.output import OutputStore
+
+
+def is_likely_premultiplied(image: Image.Image) -> bool:
+    rgba = image if image.mode == "RGBA" else image.convert("RGBA")
+    partial = 0
+    within = 0
+    near_full = 0
+    zero = 0
+    black_zero = 0
+    alpha_seen = bytearray(256)
+    alpha_variety = 0
+    ratio_buckets = [0] * 1001
+    data = rgba.tobytes()
+    for index in range(0, len(data), 4):
+        red, green, blue, alpha = data[index:index + 4]
+        maximum = max(red, green, blue)
+        if alpha == 0:
+            zero += 1
+            black_zero += maximum == 0
+        elif alpha < 255:
+            partial += 1
+            within += maximum <= alpha
+            near_full += maximum * 100 >= alpha * 95
+            if not alpha_seen[alpha]:
+                alpha_seen[alpha] = 1
+                alpha_variety += 1
+            ratio_buckets[min(1000, (maximum * 1000 + alpha - 1) // alpha)] += 1
+    if (
+        partial < 32 or alpha_variety < 16
+        or within / partial < 0.99 or near_full / partial < 0.05
+    ):
+        return False
+    median_target = partial // 2 + 1
+    cumulative = 0
+    median_bucket = 1000
+    for bucket, count in enumerate(ratio_buckets):
+        cumulative += count
+        if cumulative >= median_target:
+            median_bucket = bucket
+            break
+    if median_bucket > 900:
+        return False
+    return zero == 0 or black_zero / zero >= 0.99
+
+
+def unpremultiply(image: Image.Image) -> Image.Image:
+    rgba = image if image.mode == "RGBA" else image.convert("RGBA")
+    data = bytearray(rgba.tobytes())
+    for index in range(0, len(data), 4):
+        alpha = data[index + 3]
+        if alpha == 0:
+            data[index:index + 3] = b"\0\0\0"
+            continue
+        for channel in range(3):
+            offset = index + channel
+            data[offset] = min(255, (data[offset] * 255 + alpha // 2) // alpha)
+    return Image.frombytes("RGBA", rgba.size, bytes(data))
+
+
+def normalize_straight_alpha(
+    source: Path,
+    store: OutputStore,
+    cache_prefix: str,
+) -> tuple[Path, bool]:
+    source_bytes = source.read_bytes()
+    digest = sha256(source_bytes).hexdigest()
+    relative = f"{cache_prefix}/{digest}.png"
+    target = store.path(relative)
+    if target.is_file():
+        try:
+            with Image.open(target) as cached:
+                cached.verify()
+        except (OSError, SyntaxError):
+            target.unlink()
+        else:
+            return target, True
+    with Image.open(io.BytesIO(source_bytes)) as image:
+        rgba = image.convert("RGBA")
+    if not is_likely_premultiplied(rgba):
+        return source, False
+    converted = unpremultiply(rgba)
+    buffer = io.BytesIO()
+    converted.save(buffer, "PNG")
+    store.write_bytes(relative, buffer.getvalue())
+    return target, True

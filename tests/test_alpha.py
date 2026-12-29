@@ -1,0 +1,97 @@
+from pathlib import Path
+
+from PIL import Image
+
+from bwp_extractor.alpha import (
+    is_likely_premultiplied,
+    normalize_straight_alpha,
+    unpremultiply,
+)
+from bwp_extractor.output import OutputStore
+
+
+def solid_image(size: tuple[int, int], color: tuple[int, int, int, int]) -> Image.Image:
+    return Image.new("RGBA", size, color)
+
+
+def pma_test_image() -> Image.Image:
+    image = Image.new("RGBA", (8, 8))
+    alphas = [32, 48, 64, 80, 96, 112, 120, 144, 160, 176, 192, 208, 224, 240, 128, 136]
+    pixels = []
+    for index in range(64):
+        alpha = alphas[index] if index < len(alphas) else 128
+        base = (255, 200, 100) if index < 8 else (200, 100, 50)
+        pixels.append((*[round(channel * alpha / 255) for channel in base], alpha))
+    image.putdata(pixels)
+    return image
+
+
+def test_premultiplied_image_is_detected_and_unpremultiplied():
+    image = pma_test_image()
+
+    assert is_likely_premultiplied(image)
+    converted = unpremultiply(image)
+
+    assert converted.getpixel((6, 1)) == (199, 100, 50, 128)
+    assert converted.getchannel("A").tobytes() == image.getchannel("A").tobytes()
+
+
+def test_bright_straight_alpha_is_not_premultiplied():
+    image = solid_image((8, 8), (255, 200, 100, 128))
+
+    assert not is_likely_premultiplied(image)
+
+
+def test_dark_straight_alpha_is_not_misclassified():
+    for color in ((200, 180, 160, 200), (160, 140, 120, 200)):
+        image = solid_image((8, 8), color)
+        assert not is_likely_premultiplied(image)
+
+
+def test_median_uses_upper_middle_and_rejects_half_full_ratio():
+    image = Image.new("RGBA", (8, 8))
+    pixels = []
+    for index in range(64):
+        alpha = 32 + (index % 16) * 8
+        red = alpha * 9 // 10 if index < 32 else alpha
+        pixels.append((red, 0, 0, alpha))
+    image.putdata(pixels)
+
+    assert not is_likely_premultiplied(image)
+
+
+def test_too_few_partial_alpha_pixels_disable_auto_detection():
+    image = solid_image((2, 2), (102, 64, 32, 128))
+
+    assert not is_likely_premultiplied(image)
+
+
+def test_normalize_caches_by_source_hash_and_leaves_straight_source_uncached(tmp_path: Path):
+    source = tmp_path / "source.png"
+    pma_test_image().save(source)
+    store = OutputStore(tmp_path / "output")
+
+    normalized, changed = normalize_straight_alpha(source, store, "normalized/spine/sample.npk")
+    assert changed
+    assert normalized != source
+    assert normalized.is_file()
+    first_bytes = normalized.read_bytes()
+    second, changed_again = normalize_straight_alpha(source, store, "normalized/spine/sample.npk")
+    assert changed_again
+    assert second == normalized
+    assert second.read_bytes() == first_bytes
+    normalized.write_bytes(b"corrupt")
+    repaired, _ = normalize_straight_alpha(source, store, "normalized/spine/sample.npk")
+    assert repaired == normalized
+    assert repaired.read_bytes() == first_bytes
+
+    pma_test_image().transpose(Image.Transpose.ROTATE_90).save(source)
+    third, _ = normalize_straight_alpha(source, store, "normalized/spine/sample.npk")
+    assert third != normalized
+    assert third.is_file()
+
+    straight = tmp_path / "straight.png"
+    solid_image((8, 8), (255, 200, 100, 128)).save(straight)
+    unchanged, changed_straight = normalize_straight_alpha(straight, store, "normalized/spine/sample.npk")
+    assert unchanged == straight
+    assert not changed_straight
