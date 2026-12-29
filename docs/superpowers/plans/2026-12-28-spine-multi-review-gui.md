@@ -1,6 +1,6 @@
 # Spine Multi Review GUI Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 让现有候选复核 GUI 读取并保存多区域联合匹配结果，保持 top1 仅高亮、不自动保存。
 
@@ -27,7 +27,7 @@
 - `ReviewSession.items[*]["match_type"]` 为 `single` 或 `multi`。
 - `format_candidate_details(candidate: dict, match_type: str) -> str` 供 GUI 和测试共用。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 将合成单项报告重命名为 `spine-multi-match.json`，候选替换为 `missing_regions=0、matched_regions=7、region_error=8、outside_alpha=31、outside_ratio=0.0001`。断言 session 识别 multi、默认 candidate_index=0 且 progress 为空；格式化文本包含 `missing=0`、`matched=7`、`region_error=8`、`outside=0.01%`；保存后仍写 atlas names 和 selected。
 
@@ -38,16 +38,16 @@ assert session.progress["selections"] == {}
 assert "outside=0.01%" in format_candidate_details(candidate, "multi")
 ```
 
-- [ ] **Step 2: 运行测试确认先失败**
+- [x] **Step 2: 运行测试确认先失败**
 
 Run: `uv run pytest -q tests/test_review.py -k 'multi'`
 Expected: FAIL，缺少 match_type 或多格式读取。
 
-- [ ] **Step 3: 最小实现**
+- [x] **Step 3: 最小实现**
 
 单项加载优先 `spine-image-match.json`，否则 `spine-multi-match.json`，合并时设置 match_type。GUI 用独立格式化函数按字段类型输出，保留原单区域文本。
 
-- [ ] **Step 4: 聚焦回归**
+- [x] **Step 4: 聚焦回归**
 
 Run: `uv run pytest -q tests/test_review.py`
 Expected: 全部通过。
@@ -60,18 +60,20 @@ Expected: 全部通过。
 - Modify: `README.md`
 - Modify: `docs/superpowers/plans/2026-12-28-spine-multi-review-gui.md`
 
-- [ ] **Step 1: 真实多区域预览**
+- [x] **Step 1: 真实多区域预览**
 
 用 `output/spine-multi-match-spine` 和 `output/animation-spine_20261222_134859` 加载 `003a3afd`，确认 top1 为 `a49e939e`，页面为 `saishi2.png`；调用 query/export，检查 PNG 和组包文件，不自动写 selected。
 
-- [ ] **Step 2: 文档与全量验证**
+- [x] **Step 2: 文档与全量验证**
 
 README 增加多区域批次启动命令、候选指标和 top1 不自动保存说明。运行 `uv run pytest -q && git diff --check`，执行只读代码审查并处理 Critical/Important。
 
-- [ ] **Step 3: 提交推送**
+- [x] **Step 3: 提交推送**
 
 ```bash
 git add src/bwp_extractor/review.py scripts/review_spine.py tests/test_review.py README.md docs/superpowers/specs/2026-12-28-spine-multi-review-gui-design.md docs/superpowers/plans/2026-12-28-spine-multi-review-gui.md
 git commit -m "feat: 在复核 GUI 中支持多区域候选"
 git push
 ```
+
+验收记录：真实 `003a3afd` 自动识别 multi，top1 为 `a49e939e`，页面为 `saishi2.png`；SpineViewer 查询和首帧导出成功，圆环与灯笼部件渲染正常，preview 未写 progress。隔离真实保存/恢复通过。代码审查无 Critical/Important；补充双格式优先级和多区域重启恢复测试。

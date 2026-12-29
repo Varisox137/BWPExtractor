@@ -8,6 +8,19 @@ from PIL import Image, ImageTk
 from bwp_extractor.review import ReviewSession
 
 
+def format_candidate_details(candidate: dict, match_type: str) -> str:
+    if match_type == "multi":
+        return (
+            f"{candidate['signature']}\n"
+            f"missing={candidate['missing_regions']} · matched={candidate['matched_regions']}\n"
+            f"region_error={candidate['region_error']} · outside={candidate['outside_ratio']:.2%}"
+        )
+    return (
+        f"{candidate['signature']}\nscore={candidate['score']} · bbox={candidate['bbox']}\n"
+        f"position_error={candidate['position_error']} · size_error={candidate['size_error']}"
+    )
+
+
 class ReviewApp:
     def __init__(self, session: ReviewSession):
         self.session = session
@@ -107,10 +120,7 @@ class ReviewApp:
                 self.images.append(photo)
             except (OSError, ValueError):
                 photo = None
-            details = (
-                f"{signature}\nscore={candidate['score']} · bbox={candidate['bbox']}\n"
-                f"position_error={candidate['position_error']} · size_error={candidate['size_error']}"
-            )
+            details = format_candidate_details(candidate, current["match_type"])
             button = tk.Button(
                 self.candidates, text=details,
                 image=photo, compound="top", wraplength=220, justify="center",

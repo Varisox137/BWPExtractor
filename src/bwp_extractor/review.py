@@ -65,10 +65,18 @@ class ReviewSession:
         result = []
         for pair in summary["pairs"]:
             atlas = pair["atlas"]
-            report_path = self.batch / atlas / "reports/spine-image-match.json"
-            report = (json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file()
-                      else {"page": atlas, "candidates": []})
-            result.append({**pair, **report})
+            single_path = self.batch / atlas / "reports/spine-image-match.json"
+            multi_path = self.batch / atlas / "reports/spine-multi-match.json"
+            if single_path.is_file():
+                report = json.loads(single_path.read_text(encoding="utf-8"))
+                match_type = "single"
+            elif multi_path.is_file():
+                report = json.loads(multi_path.read_text(encoding="utf-8"))
+                match_type = "multi"
+            else:
+                report = {"page": atlas, "candidates": []}
+                match_type = "single"
+            result.append({**pair, **report, "match_type": match_type})
         return result
 
     def _load_progress(self) -> dict:

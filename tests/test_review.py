@@ -8,7 +8,9 @@ from PIL import Image
 
 from bwp_extractor.review import ReviewSession
 
-ReviewApp = runpy.run_path("scripts/review_spine.py")["ReviewApp"]
+review_script = runpy.run_path("scripts/review_spine.py")
+ReviewApp = review_script["ReviewApp"]
+format_candidate_details = review_script["format_candidate_details"]
 
 
 def make_review_batch(tmp_path: Path):
@@ -512,6 +514,7 @@ def test_review_app_refresh_shows_design_details_and_hints(monkeypatch):
     current = {
         "atlas": "aaaaaaaa", "page": "page.png", "skeleton": "skel",
         "status": "needs_review", "candidates": [candidate], "error": None,
+        "match_type": "single",
     }
 
     def missing_image(_relative):
@@ -547,3 +550,86 @@ def test_review_app_refresh_shows_design_details_and_hints(monkeypatch):
         assert expected in details
     for expected in ("needs_review 1", "exact 1", "unsupported 0", "error 0", "共享 exact", "cccccccc", "高频", "dddddddd"):
         assert expected in app.status.value
+
+
+def make_multi_review_batch(tmp_path: Path):
+    batch, resources = make_review_batch(tmp_path)
+    for atlas in ("aaaaaaaa", "bbbbbbbb"):
+        single = batch / atlas / "reports/spine-image-match.json"
+        report = json.loads(single.read_text(encoding="utf-8"))
+        candidates = []
+        for index, candidate in enumerate(report["candidates"]):
+            candidates.append({
+                "signature": candidate["signature"],
+                "missing_regions": 0,
+                "matched_regions": 7 - index,
+                "region_error": 8 + index,
+                "outside_alpha": 31 + index,
+                "outside_ratio": 0.0001 + index * 0.01,
+            })
+        report["candidates"] = candidates
+        report["exact_candidates"] = []
+        report["candidate_errors"] = []
+        target = single.with_name("spine-multi-match.json")
+        target.write_text(json.dumps(report), encoding="utf-8")
+        single.unlink()
+    return batch, resources
+
+
+def test_review_multi_report_defaults_top1_and_saves_only_explicitly(tmp_path: Path):
+    batch, resources = make_multi_review_batch(tmp_path)
+    session = ReviewSession(batch, resources)
+    candidate = session.current["candidates"][0]
+
+    assert session.current["match_type"] == "multi"
+    assert session.candidate_index == 0
+    assert session.selected_candidate == "dddddddd"
+    assert session.progress["selections"] == {}
+    details = format_candidate_details(candidate, "multi")
+    for expected in ("missing=0", "matched=7", "region_error=8", "outside=0.01%"):
+        assert expected in details
+
+    session.save_selection()
+
+    names = json.loads((batch / "aaaaaaaa/manifest/names.json").read_text(encoding="utf-8"))
+    assert names == {"dddddddd": "page-aaaaaaaa.png"}
+    assert session.progress["selections"]["aaaaaaaa"]["selected"] == "dddddddd"
+
+
+def test_review_single_candidate_details_remain_compatible():
+    candidate = {
+        "signature": "dddddddd", "bbox": [2, 2, 6, 7], "score": 2,
+        "position_error": 1, "size_error": 1,
+    }
+
+    details = format_candidate_details(candidate, "single")
+
+    for expected in ("dddddddd", "score=2", "bbox=[2, 2, 6, 7]", "position_error=1", "size_error=1"):
+        assert expected in details
+
+
+def test_review_single_report_is_preferred_when_both_formats_exist(tmp_path: Path):
+    batch, resources = make_multi_review_batch(tmp_path)
+    multi = batch / "aaaaaaaa/reports/spine-multi-match.json"
+    report = json.loads(multi.read_text(encoding="utf-8"))
+    report["page"] = "single.png"
+    (batch / "aaaaaaaa/reports/spine-image-match.json").write_text(
+        json.dumps(report), encoding="utf-8",
+    )
+
+    session = ReviewSession(batch, resources)
+
+    assert session.current["match_type"] == "single"
+    assert session.current["page"] == "single.png"
+
+
+def test_review_multi_selection_resumes_after_restart(tmp_path: Path):
+    batch, resources = make_multi_review_batch(tmp_path)
+    session = ReviewSession(batch, resources)
+    session.save_selection()
+
+    resumed = ReviewSession(batch, resources)
+
+    assert resumed.selected_atlas == "aaaaaaaa"
+    assert resumed.selected_candidate == "dddddddd"
+    assert resumed.current["match_type"] == "multi"
