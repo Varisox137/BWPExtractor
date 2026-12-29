@@ -22,7 +22,7 @@
 1. 将每个 atlas 区域裁出，求 alpha bbox。空区域记为 missing；正确裁切区域的局部 bbox 应覆盖整个打包矩形。
 2. `region_error` 为所有区域局部 bbox 与 `(0, 0, packed_width, packed_height)` 四边绝对误差之和；`matched_regions` 为误差为零的区域数。
 3. 将所有打包矩形的并集作为 expected mask。统计 expected mask 外的 alpha 总量 `outside_alpha` 及其占全图 alpha 总量的 `outside_ratio`。
-4. 候选按 `(missing_regions, region_error, outside_alpha, -matched_regions, signature)` 排序，确保缺失优先排除，再比较几何和区域外内容。
+4. 候选按 `(missing_regions, outside_alpha, region_error, -matched_regions, signature)` 排序。真实实验表明，错误整页插画可产生零 bbox 误差，而正确稀疏页面的区域外 alpha 通常更接近零，因此区域外内容优先于 bbox 误差。
 5. `missing_regions == 0`、`region_error == 0` 且 `outside_alpha == 0` 为几何精确候选。只有唯一精确候选时报告 `exact`；有其他候选时报告 `needs_review`，否则 `unmatched`。
 
 精确条件只表示 atlas 几何完全一致，不表示角色内容已由语义验证。实验不写 names，也不自动覆盖人工选择。
@@ -40,7 +40,7 @@ uv run python scripts/match_spine_multi.py EXTRACT_ROOT --output OUTPUT \
 - 默认按报告原顺序选择最多 20 个、每个不超过 20 区域的多区域 atlas；`--max-regions 0` 取消区域数上限。
 - 每个 atlas 输出 `reports/spine-multi-match.json` 和 `reports/spine-multi-match.png`；根目录输出 `reports/summary.json`。
 - JSON 保留完整候选指标和区域几何；PNG 对前 12 名绘制 expected 区域框、签名、missing/error/outside 指标。
-- 单项解析或图片错误记为 error 并继续；unsupported 不进入 eligible。任何错误使脚本最终返回 1，但报告仍完整写出。
+- 单项解析错误记为 error 并继续；单张候选图片异常记录到 `candidate_errors`，其余候选仍评分并生成报告，但该 atlas 状态为 error、selected 为空。unsupported 不进入 eligible。任何错误使脚本最终返回 1，但报告仍完整写出。
 
 ## 验证
 

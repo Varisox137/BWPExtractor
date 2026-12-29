@@ -1,6 +1,6 @@
 # Spine Multi Region Match Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 实现独立的单页多区域 atlas 整页联合匹配实验，输出候选指标与诊断图，不修改现有匹配结果。
 
@@ -28,7 +28,7 @@
 - Produces: `score_multi_candidate(path: Path, geometry: MultiAtlasGeometry) -> MultiImageCandidate | None`。
 - `MultiAtlasGeometry` 包含 page、page_size、regions；region 包含 name、xy、size、orig、offset、rotate 和 packed_rect。
 
-- [ ] **Step 1: 写解析和评分失败测试**
+- [x] **Step 1: 写解析和评分失败测试**
 
 构造两个区域的 atlas，其中一个 `rotate: false`、`size: 4,6`，另一个 `rotate: true`、`size: 5,3`；断言第二个 `packed_rect` 使用宽 3、高 5。构造正确 PNG 后另写区域外像素，断言正确图 `region_error == 0`、`outside_alpha == 0`，污染图相应指标增加。
 
@@ -51,21 +51,21 @@ def test_score_multi_candidate_uses_packed_rotation_and_outside_alpha(tmp_path: 
 
 另测 trim/offset 不改变 packed_rect、页面尺寸不符返回 None、单页单区域和缺字段抛 `ValueError("Unsupported multi atlas geometry")`。
 
-- [ ] **Step 2: 运行测试确认先失败**
+- [x] **Step 2: 运行测试确认先失败**
 
 Run: `uv run pytest -q tests/test_spine_multi_match.py`
 Expected: FAIL，提示模块不存在。
 
-- [ ] **Step 3: 实现解析与评分**
+- [x] **Step 3: 实现解析与评分**
 
 按设计解析区域属性；`packed_size = (height, width)` 当 rotate 为真，否则为 `(width, height)`。用 Pillow alpha bbox 计算 missing、matched 和 region_error，用矩形并集的反 mask 与 alpha 相乘统计 outside_alpha。排序键固定为：
 
 ```python
-(candidate.missing_regions, candidate.region_error,
- candidate.outside_alpha, -candidate.matched_regions, candidate.signature)
+(candidate.missing_regions, candidate.outside_alpha,
+ candidate.region_error, -candidate.matched_regions, candidate.signature)
 ```
 
-- [ ] **Step 4: 运行聚焦测试**
+- [x] **Step 4: 运行聚焦测试**
 
 Run: `uv run pytest -q tests/test_spine_multi_match.py`
 Expected: 全部通过。
@@ -84,20 +84,20 @@ Expected: 全部通过。
 - Produces: `SpineMultiBatch(extract_root, output).run(atlases=(), limit=20, max_regions=20) -> dict`。
 - CLI: `match_spine_multi.py EXTRACT_ROOT --output OUTPUT [--atlas SIG ...] [--limit N] [--max-regions N]`。
 
-- [ ] **Step 1: 写批处理失败测试**
+- [x] **Step 1: 写批处理失败测试**
 
 用合成 manifest/run.json 创建唯一配对、正确图片、近似图片和错误 atlas，断言：唯一零误差为 exact；输出 JSON/PNG/summary；不写 names；错误继续且 eligible 不含 unsupported/error；显式 atlas 不受 limit 限制。
 
-- [ ] **Step 2: 运行新增测试确认先失败**
+- [x] **Step 2: 运行新增测试确认先失败**
 
 Run: `uv run pytest -q tests/test_spine_multi_match.py -k 'batch or matcher or cli'`
 Expected: FAIL，提示 matcher/batch/script 接口不存在。
 
-- [ ] **Step 3: 实现报告和诊断图**
+- [x] **Step 3: 实现报告和诊断图**
 
 复用 manifest 的 raw_path/converted_path/archive/signature/status。单项输出 `reports/spine-multi-match.json` 和 `.png`，根输出 `reports/summary.json`。诊断图对 top12 绘制绿色 expected 矩形及签名、missing、region_error、outside_ratio。summary 使用 exact/needs_review/unmatched/unsupported/skipped/error 计数，eligible 只含前三项。
 
-- [ ] **Step 4: 实现 CLI 并复跑**
+- [x] **Step 4: 实现 CLI 并复跑**
 
 脚本使用 argparse 参数数组入口，打印 summary JSON；任何 item error 返回 1，否则 0。运行 `uv run pytest -q tests/test_spine_multi_match.py`。
 
@@ -109,23 +109,25 @@ Expected: FAIL，提示 matcher/batch/script 接口不存在。
 - Modify: `README.md`
 - Modify: `docs/superpowers/plans/2026-12-28-spine-multi-region-match.md`
 
-- [ ] **Step 1: 全量验证**
+- [x] **Step 1: 全量验证**
 
 Run: `uv run pytest -q && git diff --check`
 Expected: 全绿且无 whitespace error。
 
-- [ ] **Step 2: 真实样本实验**
+- [x] **Step 2: 真实样本实验**
 
 在 `output/animation-spine_20261222_134859` 运行默认 20 组，记录 counts、耗时和唯一 exact 数；检查 top 候选诊断图。另选至少一个超过 20 区域的 atlas 验证旋转、大区域数评分和性能。不得把实验 output 或 names 写入仓库。
 
-- [ ] **Step 3: 文档与审查**
+- [x] **Step 3: 文档与审查**
 
 README 增加独立实验命令、指标定义、exact 限制和只读边界。记录真实结果与仍需人工确认的限制。执行只读代码审查，处理 Critical/Important 后复跑受影响测试。
 
-- [ ] **Step 4: 提交并推送**
+- [x] **Step 4: 提交并推送**
 
 ```bash
 git add src/bwp_extractor/spine_multi_match.py scripts/match_spine_multi.py tests/test_spine_multi_match.py README.md docs/superpowers/specs/2026-12-28-spine-multi-region-match-design.md docs/superpowers/plans/2026-12-28-spine-multi-region-match.md
 git commit -m "feat: 增加多区域 Spine 联合匹配实验"
 git push
 ```
+
+验收记录：聚焦测试 15 passed。真实 20 组复跑约 65 秒，`exact=0`、`needs_review=20`、`error=0`，第一名 `outside_ratio` 均不超过 0.024%；112 区域样本约 4 秒，第一名约 0.012%、第二名约 55.69%。首轮排序曾让零 bbox 误差的错误整页插画领先，已根据诊断图调整为 outside_alpha 优先并补回归测试。代码审查三项 Important 均修复并通过 scoped re-review；重复 manifest 解析、异常数值字面校验和缩略框线作为非阻塞实验限制保留。

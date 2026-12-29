@@ -83,6 +83,15 @@ uv run bwp-extractor spine-match-batch output/animation-spine-hero1_20261222_041
 
 每个 atlas 在独立子目录生成报告，`reports/summary.json` 汇总 `exact / needs_review / unmatched / unsupported / skipped / error`。`eligible = exact + needs_review + unmatched`，`exact_rate = exact / eligible`，因此 skipped 和几何 unsupported 不会进入命中率分母。合并 `manifest/names.json` 只包含 exact 项；批量存在 error 时保留旧合并映射，无错误且无 exact 时才移除它。单项 error 不中断后续 atlas，但使命令返回 1。批量结果仍是候选与映射，不是完整动画；完整动画仍需 extract 和 SpineViewer 验证。
 
+`match_spine_multi.py` 是独立的单页多区域联合匹配实验，不修改上述单区域报告或任何 names：
+
+```bash
+uv run python scripts/match_spine_multi.py output/animation-spine_20261222_134859 \
+  --output output/spine-multi-match-spine --limit 20 --max-regions 20
+```
+
+默认最多处理 20 个、每个不超过 20 区域的 atlas；`--max-regions 0` 取消区域上限，重复传入 `--atlas SIGNATURE` 可指定 atlas 并绕过这两个限制。候选按 `missing_regions → outside_alpha → region_error` 排序，分别表示空区域数、atlas 区域外 alpha 总量和区域 bbox 误差。`rotate: true` 使用交换后的打包宽高。每项输出完整 JSON 和 top12 区域框诊断图；只有唯一 `missing=0、region_error=0、outside_alpha=0` 的候选才报告 `exact`，否则保留 `needs_review/unmatched`。单张坏图进入 `candidate_errors`，其余候选继续处理，但该 atlas 不自动选择且命令返回 1。几何 exact 仍不等于语义正确。
+
 `dedup_output.py` 对已有输出按 SHA-256 去重，默认根目录为 `output`，也可显式指定：
 
 ```bash
@@ -154,6 +163,8 @@ uv run python scripts/verify_spine_batch.py output/spine-batch-hero1 \
 单区域批量复扫共覆盖 319 个 eligible atlas：hero1 为 41（exact 2）、hero2 为 93（exact 5）、hero3 为 67（exact 19）、spine 为 100（exact 22）、scenerio 为 18（exact 3）。合计 exact 51，整体 exact_rate 约 15.99%，五包 error 均为 0；对应耗时约为 100、222、209、339、201 秒。exact 只表示唯一精确几何匹配，不等于完整可播放动画，仍需 extract 和 SpineViewer 验证。
 
 自动验收已对全部 51 个 exact 完成 extract、独立消歧组包、SpineViewer 查询和首帧导出，五包 `error` 均为 0，动画清单 ID 唯一且来源三元组匹配。`18909` 已由用户手动播放确认；其余 exported 项默认仍为 `needs_visual_review`，不把自动导出数量当作人工验证通过数量。hero3 的已知 `a02fb7d2` corrupt 已单独记录 warning，其他错误不豁免。
+
+多区域联合匹配实验已在 `spine.npk` 的 20 组不超过 20 区域 atlas 上复跑：约 65 秒，`exact=0`、`needs_review=20`、`error=0`；每组第一名的 `outside_ratio` 均不超过 0.024%，严格零误差条件没有产生自动接受。另对 112 区域且含旋转区域的 `0105e8f0` 实验约 4 秒，第一名 `outside_ratio≈0.012%`，第二名约 55.69%。这些结果说明排序有明显区分度，但第一名尚未全部经过人工内容确认，不能视作已验证正确或升级为 exact。
 
 其他真实包没有可用的可靠名称映射，相关条目均保持 `unresolved`。用户已接受未知编码与语义分组限制作为当前交付边界；后续取得可靠映射时可再增强名称解析和分组。
 
