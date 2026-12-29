@@ -3,6 +3,7 @@ from pathlib import Path
 from PIL import Image
 
 from bwp_extractor.alpha import (
+    bleed_transparent_rgb,
     is_likely_premultiplied,
     normalize_straight_alpha,
     unpremultiply,
@@ -34,6 +35,44 @@ def test_premultiplied_image_is_detected_and_unpremultiplied():
 
     assert converted.getpixel((6, 1)) == (199, 100, 50, 128)
     assert converted.getchannel("A").tobytes() == image.getchannel("A").tobytes()
+
+
+def test_transparent_rgb_bleeds_without_changing_alpha_or_visible_pixels():
+    image = Image.new("RGBA", (5, 5), (0, 0, 0, 0))
+    image.putpixel((2, 2), (200, 100, 50, 255))
+    original_alpha = image.getchannel("A").tobytes()
+
+    one = bleed_transparent_rgb(image, passes=1)
+    assert one.getpixel((2, 1)) == (200, 100, 50, 0)
+    assert one.getpixel((0, 0)) == (0, 0, 0, 0)
+    assert one.getpixel((2, 2)) == (200, 100, 50, 255)
+    assert one.getchannel("A").tobytes() == original_alpha
+
+    two = bleed_transparent_rgb(image, passes=2)
+    assert two.getpixel((2, 0)) == (200, 100, 50, 0)
+    assert two.getchannel("A").tobytes() == original_alpha
+
+
+def test_bleed_round_is_synchronous_for_multiple_colors():
+    image = Image.new("RGBA", (3, 2), (0, 0, 0, 0))
+    for x, color in enumerate(((255, 0, 0), (0, 255, 0), (0, 0, 255))):
+        image.putpixel((x, 0), (*color, 255))
+
+    result = bleed_transparent_rgb(image, passes=1)
+
+    assert result.getpixel((0, 1)) == (127, 127, 0, 0)
+    assert result.getpixel((1, 1)) == (85, 85, 85, 0)
+    assert result.getpixel((2, 1)) == (0, 127, 127, 0)
+
+
+def test_bleed_default_stops_after_four_pixels():
+    image = Image.new("RGBA", (7, 3), (0, 0, 0, 0))
+    image.putpixel((0, 1), (200, 100, 50, 255))
+
+    result = bleed_transparent_rgb(image)
+
+    assert result.getpixel((4, 1))[:3] == (200, 100, 50)
+    assert result.getpixel((5, 1)) == (0, 0, 0, 0)
 
 
 def test_bright_straight_alpha_is_not_premultiplied():
@@ -74,6 +113,7 @@ def test_normalize_caches_by_source_hash_and_leaves_straight_source_uncached(tmp
     normalized, changed = normalize_straight_alpha(source, store, "normalized/spine/sample.npk")
     assert changed
     assert normalized != source
+    assert normalized.name.endswith(".straight-bleed4-v3.png")
     assert normalized.is_file()
     first_bytes = normalized.read_bytes()
     second, changed_again = normalize_straight_alpha(source, store, "normalized/spine/sample.npk")

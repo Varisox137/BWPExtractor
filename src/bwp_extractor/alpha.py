@@ -50,6 +50,66 @@ def is_likely_premultiplied(image: Image.Image) -> bool:
     return zero == 0 or black_zero / zero >= 0.99
 
 
+def _neighbors(pixel: int, width: int, height: int):
+    x, y = pixel % width, pixel // width
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            if dx == 0 and dy == 0:
+                continue
+            nx, ny = x + dx, y + dy
+            if 0 <= nx < width and 0 <= ny < height:
+                yield ny * width + nx
+
+
+def bleed_transparent_rgb(image: Image.Image, passes: int = 4) -> Image.Image:
+    if passes < 0:
+        raise ValueError("passes must be non-negative")
+    rgba = image if image.mode == "RGBA" else image.convert("RGBA")
+    if passes == 0:
+        return rgba.copy()
+    data = bytearray(rgba.tobytes())
+    width, height = rgba.size
+    count = width * height
+    state = bytearray(count)
+    for pixel in range(count):
+        if data[pixel * 4 + 3]:
+            state[pixel] = 1
+    frontier = []
+    for pixel in range(count):
+        if state[pixel] != 1:
+            continue
+        for neighbor in _neighbors(pixel, width, height):
+            if state[neighbor] == 0:
+                state[neighbor] = 2
+                frontier.append(neighbor)
+    for _ in range(passes):
+        if not frontier:
+            break
+        next_frontier = []
+        for pixel in frontier:
+            red = green = blue = known = 0
+            for neighbor in _neighbors(pixel, width, height):
+                if state[neighbor] == 1:
+                    offset = neighbor * 4
+                    red += data[offset]
+                    green += data[offset + 1]
+                    blue += data[offset + 2]
+                    known += 1
+            if known:
+                offset = pixel * 4
+                data[offset] = red // known
+                data[offset + 1] = green // known
+                data[offset + 2] = blue // known
+            for neighbor in _neighbors(pixel, width, height):
+                if state[neighbor] == 0:
+                    state[neighbor] = 2
+                    next_frontier.append(neighbor)
+        for pixel in frontier:
+            state[pixel] = 1
+        frontier = next_frontier
+    return Image.frombytes("RGBA", rgba.size, bytes(data))
+
+
 def unpremultiply(image: Image.Image) -> Image.Image:
     rgba = image if image.mode == "RGBA" else image.convert("RGBA")
     data = bytearray(rgba.tobytes())
@@ -71,7 +131,7 @@ def normalize_straight_alpha(
 ) -> tuple[Path, bool]:
     source_bytes = source.read_bytes()
     digest = sha256(source_bytes).hexdigest()
-    relative = f"{cache_prefix}/{digest}.png"
+    relative = f"{cache_prefix}/{digest}.straight-bleed4-v3.png"
     target = store.path(relative)
     if target.is_file():
         try:
@@ -85,7 +145,7 @@ def normalize_straight_alpha(
         rgba = image.convert("RGBA")
     if not is_likely_premultiplied(rgba):
         return source, False
-    converted = unpremultiply(rgba)
+    converted = bleed_transparent_rgb(unpremultiply(rgba))
     buffer = io.BytesIO()
     converted.save(buffer, "PNG")
     store.write_bytes(relative, buffer.getvalue())
