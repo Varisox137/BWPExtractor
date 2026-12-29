@@ -77,6 +77,8 @@ def test_review_session_save_resume_and_navigation(tmp_path: Path):
     assert atlas_names == {"cccccccc": "page-aaaaaaaa.png"}
     assert session.selected_atlas == "bbbbbbbb"
     resumed = ReviewSession(batch, resources)
+    assert resumed.filtered_items == []
+    resumed.set_filter("saved")
     assert resumed.selected_atlas == "aaaaaaaa"
     assert resumed.selected_candidate == "cccccccc"
     resumed.set_filter("all")
@@ -268,7 +270,7 @@ def test_review_save_rejects_algorithm_exact(tmp_path: Path, filter_name: str):
     assert session.progress["selections"] == {}
 
 
-def test_review_resume_finds_saved_atlas_within_filtered_items(tmp_path: Path):
+def test_review_resume_skips_saved_and_restores_next_unreviewed(tmp_path: Path):
     batch, resources = make_review_batch(tmp_path)
     summary_path = batch / "reports/summary.json"
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
@@ -290,6 +292,10 @@ def test_review_resume_finds_saved_atlas_within_filtered_items(tmp_path: Path):
     resumed = ReviewSession(batch, resources)
 
     assert resumed.filter == "needs_review"
+    assert resumed.selected_atlas == "dddddddd"
+    assert resumed.selected_candidate == "dddddddd"
+    assert resumed.candidate_index == 0
+    resumed.set_filter("saved")
     assert resumed.selected_atlas == "bbbbbbbb"
     assert resumed.selected_candidate == "cccccccc"
     assert resumed.candidate_index == 1
@@ -630,6 +636,68 @@ def test_review_multi_selection_resumes_after_restart(tmp_path: Path):
 
     resumed = ReviewSession(batch, resources)
 
+    assert resumed.filtered_items == []
+    resumed.set_filter("saved")
     assert resumed.selected_atlas == "aaaaaaaa"
     assert resumed.selected_candidate == "dddddddd"
     assert resumed.current["match_type"] == "multi"
+
+
+def test_review_saved_filter_excludes_confirmed_and_resumes_unreviewed(tmp_path: Path):
+    batch, resources = make_review_batch(tmp_path)
+    summary_path = batch / "reports/summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["pairs"][1]["status"] = "needs_review"
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    session = ReviewSession(batch, resources)
+    session.candidate_index = 1
+    session.save_selection()
+
+    assert [item["atlas"] for item in session.filtered_items] == ["bbbbbbbb"]
+    assert session.selected_atlas == "bbbbbbbb"
+    assert session.candidate_index == 0
+    session.set_filter("saved")
+    assert [item["atlas"] for item in session.filtered_items] == ["aaaaaaaa"]
+    assert session.selected_candidate == "cccccccc"
+    assert session.candidate_index == 1
+
+    resumed = ReviewSession(batch, resources)
+    assert resumed.selected_atlas == "bbbbbbbb"
+    assert resumed.candidate_index == 0
+    resumed.save_selection()
+    resumed.set_filter("saved")
+    assert [item["atlas"] for item in resumed.filtered_items] == ["aaaaaaaa", "bbbbbbbb"]
+    resumed.set_filter("needs_review")
+    assert resumed.filtered_items == []
+    resumed.move_candidate(1)
+    resumed.move_candidate(-1)
+    assert resumed.candidate_index == 0
+
+
+def test_review_app_cycle_filter_includes_saved():
+    app = ReviewApp.__new__(ReviewApp)
+    app.session = SimpleNamespace(filter="needs_review")
+    app.filter_text = TextVariable()
+    app.set_filter = lambda: None
+
+    app.cycle_filter()
+    assert app.filter_text.value == "saved"
+    app.session.filter = "saved"
+    app.cycle_filter()
+    assert app.filter_text.value == "exact"
+
+
+def test_review_app_select_atlas_restores_saved_candidate():
+    app = ReviewApp.__new__(ReviewApp)
+    app.atlas_list = SimpleNamespace(curselection=lambda: (0,))
+    app.refresh = lambda: None
+
+    def restore():
+        app.session.candidate_index = 1
+
+    app.session = SimpleNamespace(index=0, candidate_index=0, restore_candidate=restore)
+
+    app.select_atlas()
+
+    assert app.session.index == 0
+    assert app.session.candidate_index == 1

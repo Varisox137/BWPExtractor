@@ -37,12 +37,14 @@ class ReviewSession:
         self.candidate_index = 0
         if self.progress["selections"]:
             atlas, selection = next(reversed(list(self.progress["selections"].items())))
-            self.index = next(
+            restored_index = next(
                 (index for index, item in enumerate(self.filtered_items)
                  if item["atlas"] == atlas),
-                0,
+                None,
             )
-            self.candidate_index = selection["selected_index"]
+            if restored_index is not None:
+                self.index = restored_index
+                self.candidate_index = selection["selected_index"]
         self.used = set()
         self.recovered_labels = {
             item["atlas"]: recovered_label(
@@ -93,7 +95,13 @@ class ReviewSession:
         query = self.query.casefold()
         return [
             item for item in self.items
-            if (self.filter == "all" or item["status"] == self.filter)
+            if (
+                (self.filter == "saved" and item["atlas"] in self.progress["selections"])
+                or (self.filter == "needs_review" and item["status"] == "needs_review"
+                    and item["atlas"] not in self.progress["selections"])
+                or (self.filter not in {"saved", "needs_review"}
+                    and (self.filter == "all" or item["status"] == self.filter))
+            )
             and (not query or query in item["atlas"].casefold()
                  or query in item.get("page", "").casefold())
         ]
@@ -118,19 +126,30 @@ class ReviewSession:
         self.candidate_index = max(0, min(self.candidate_index, len(candidates) - 1))
         return candidates[self.candidate_index]["signature"]
 
+    def restore_candidate(self) -> None:
+        if not self.filtered_items:
+            self.candidate_index = 0
+            return
+        selection = self.progress["selections"].get(self.selected_atlas)
+        self.candidate_index = selection["selected_index"] if selection else 0
+
     def move_atlas(self, delta: int) -> None:
         self.index = max(0, min(self.index + delta, len(self.filtered_items) - 1))
-        self.candidate_index = 0
+        self.restore_candidate()
 
     def move_candidate(self, delta: int) -> None:
+        if not self.filtered_items:
+            self.candidate_index = 0
+            return
         count = min(len(self.current["candidates"]), 12)
         self.candidate_index = max(0, min(self.candidate_index + delta, count - 1))
 
     def set_filter(self, value: str) -> None:
-        if value not in {"needs_review", "exact", "unsupported", "error", "all"}:
+        if value not in {"needs_review", "saved", "exact", "unsupported", "error", "all"}:
             raise ValueError(f"Invalid filter: {value}")
         self.filter = value
-        self.index = self.candidate_index = 0
+        self.index = 0
+        self.restore_candidate()
 
     def save_selection(self) -> None:
         current = self.current
@@ -148,6 +167,7 @@ class ReviewSession:
             "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         }
         self.store.write_json("reports/review-progress.json", self.progress)
+        self.restore_candidate()
 
     def next_unreviewed(self) -> None:
         for index, item in enumerate(self.filtered_items):

@@ -73,7 +73,7 @@ class ReviewApp:
         left.pack_propagate(False)
         ttk.Label(left, text="Atlas", font=("Microsoft YaHei UI", 11, "bold")).pack(anchor="w")
         filters = ttk.Combobox(left, textvariable=self.filter_text, state="readonly",
-                               values=("needs_review", "exact", "unsupported", "error", "all"))
+                               values=("needs_review", "saved", "exact", "unsupported", "error", "all"))
         filters.pack(fill="x", pady=6)
         filters.bind("<<ComboboxSelected>>", lambda _: self.set_filter())
         search = ttk.Entry(left, textvariable=self.search_text)
@@ -170,7 +170,7 @@ class ReviewApp:
         selection = self.atlas_list.curselection()
         if selection:
             self.session.index = selection[0]
-            self.session.candidate_index = 0
+            self.session.restore_candidate()
             self.refresh()
 
     def set_filter(self) -> None:
@@ -183,7 +183,7 @@ class ReviewApp:
         self.refresh()
 
     def cycle_filter(self) -> None:
-        values = ["needs_review", "exact", "unsupported", "error", "all"]
+        values = ["needs_review", "saved", "exact", "unsupported", "error", "all"]
         current = values.index(self.session.filter)
         self.filter_text.set(values[(current + 1) % len(values)])
         self.set_filter()
