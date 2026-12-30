@@ -254,9 +254,9 @@ def test_export_all_isolates_workers_and_preserves_result_order(tmp_path: Path):
             both_workers_started.wait(timeout=5)
         if source.resource_id == "1":
             assert release_first.wait(timeout=5)
-        elif source.resource_id == "2":
-            release_first.set()
         completion_order.append(source.resource_id)
+        if source.resource_id == "2":
+            release_first.set()
         if source.resource_id == "3":
             raise ValueError("bad source")
         return "skipped" if source.resource_id == "2" else "exported"
