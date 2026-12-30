@@ -4,7 +4,6 @@ from PIL import Image
 
 from bwp_extractor.alpha import (
     bleed_transparent_rgb,
-    fill_low_alpha_from_lower_level,
     is_likely_premultiplied,
     normalize_straight_alpha,
     unpremultiply,
@@ -76,44 +75,6 @@ def test_bleed_default_stops_after_four_pixels():
     assert result.getpixel((5, 1)) == (0, 0, 0, 0)
 
 
-def test_low_alpha_pixels_use_alpha_weighted_lower_level_color():
-    image = Image.new("RGBA", (2, 2), (0, 0, 0, 0))
-    image.putpixel((0, 0), (255, 0, 0, 255))
-    image.putpixel((1, 0), (0, 0, 0, 64))
-    alpha = image.getchannel("A").tobytes()
-
-    result = fill_low_alpha_from_lower_level(image)
-
-    assert result.getpixel((0, 0)) == (255, 0, 0, 255)
-    assert result.getpixel((1, 0))[:3] == (255, 0, 0)
-    assert result.getpixel((1, 0))[3] == 64
-    assert result.getpixel((1, 1))[:3] == (255, 0, 0)
-    assert result.getpixel((1, 1))[3] == 0
-    assert result.getchannel("A").tobytes() == alpha
-
-    empty = fill_low_alpha_from_lower_level(Image.new("RGBA", (2, 2), (0, 0, 0, 0)))
-    assert empty.getpixel((0, 0)) == (0, 0, 0, 0)
-
-
-def test_lower_level_repair_preserves_transparent_color_and_threshold():
-    isolated = Image.new("RGBA", (2, 2), (0, 0, 0, 0))
-    isolated.putpixel((0, 0), (10, 20, 30, 0))
-    result = fill_low_alpha_from_lower_level(isolated)
-    assert result.getpixel((0, 0)) == (10, 20, 30, 0)
-
-    image = Image.new("RGBA", (2, 2), (0, 0, 0, 0))
-    image.putpixel((0, 0), (255, 0, 0, 255))
-    image.putpixel((1, 0), (0, 0, 0, 127))
-    image.putpixel((1, 1), (0, 0, 0, 128))
-    result = fill_low_alpha_from_lower_level(image)
-    assert result.getpixel((1, 0))[0] > 0
-    assert result.getpixel((1, 0))[3] == 127
-    assert result.getpixel((1, 1)) == (0, 0, 0, 128)
-
-    single = fill_low_alpha_from_lower_level(Image.new("RGBA", (1, 1), (255, 0, 0, 255)))
-    assert single.getpixel((0, 0)) == (255, 0, 0, 255)
-
-
 def test_bright_straight_alpha_is_not_premultiplied():
     image = solid_image((8, 8), (255, 200, 100, 128))
 
@@ -152,7 +113,7 @@ def test_normalize_caches_by_source_hash_and_leaves_straight_source_uncached(tmp
     normalized, changed = normalize_straight_alpha(source, store, "normalized/spine/sample.npk")
     assert changed
     assert normalized != source
-    assert normalized.name.endswith(".straight-bleed4-mip2-v4.png")
+    assert normalized.name.endswith(".straight-bleed4-v3.png")
     assert normalized.is_file()
     first_bytes = normalized.read_bytes()
     second, changed_again = normalize_straight_alpha(source, store, "normalized/spine/sample.npk")
