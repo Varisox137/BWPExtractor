@@ -1,0 +1,422 @@
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+from imageio_ffmpeg import get_ffmpeg_exe
+
+from bwp_extractor.output import OutputStore
+from bwp_extractor.review import ReviewSession
+
+
+BATCHES = (
+    "spine-multi-match-spine",
+    "spine-multi-match-hero1",
+    "spine-multi-match-hero2",
+    "spine-multi-match-hero3",
+    "spine-multi-match-scenerio",
+)
+RESOURCE_ROOTS = {
+    "spine-multi-match-spine": "animation-spine_20261222_134859",
+    "spine-multi-match-hero1": "animation-spine-hero1_20261222_041656",
+    "spine-multi-match-hero2": "animation-spine-hero2_20261222_041926",
+    "spine-multi-match-hero3": "animation-spine-hero3_20261222_042354",
+    "spine-multi-match-scenerio": "animation-scenerio_20261222_140144",
+}
+FIXED_VIEW = "w=1024,h=1024,x=0,y=0,s=1"
+
+
+@dataclass(frozen=True)
+class AnimationSource:
+    batch: Path
+    archive: str
+    atlas: str
+    skeleton: str
+    candidate: str
+    candidate_index: int
+    page: str
+    status: str
+
+    @property
+    def resource_id(self) -> str:
+        return Path(self.page).stem
+
+    def to_dict(self) -> dict:
+        return {
+            "archive": self.archive,
+            "atlas": self.atlas,
+            "skeleton": self.skeleton,
+            "candidate": self.candidate,
+            "candidate_index": self.candidate_index,
+            "page": self.page,
+            "status": self.status,
+        }
+
+
+@dataclass(frozen=True)
+class SourceCollection:
+    sources: tuple[AnimationSource, ...]
+    duplicates: tuple[AnimationSource, ...]
+    non_numeric: tuple[AnimationSource, ...]
+    skipped: tuple[dict, ...]
+
+
+def _read_json(path: Path, default):
+    if not path.is_file():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return default
+
+
+def collect_animation_sources(output_root: Path) -> SourceCollection:
+    selected = []
+    duplicates = []
+    non_numeric = []
+    skipped = []
+    seen = set()
+    for source_status in ("saved", "exact"):
+        for batch_name in BATCHES:
+            batch = output_root / batch_name
+            if source_status == "saved":
+                progress = _read_json(batch / "reports/review-progress.json", {"selections": {}})
+                for atlas, selection in progress.get("selections", {}).items():
+                    names = _read_json(batch / atlas / "manifest/names.json", {})
+                    candidate = selection["selected"]
+                    if candidate not in names:
+                        skipped.append({"atlas": atlas, "reason": "saved manifest missing", "candidate": candidate})
+                        continue
+                    page = Path(names[candidate]).name
+                    report = _read_json(batch / atlas / "reports/spine-multi-match.json", {})
+                    source = AnimationSource(
+                        batch,
+                        report.get("archive", batch.name),
+                        atlas,
+                        report.get("skeleton") or next(
+                            (pair.get("skeleton") for pair in _read_json(
+                                batch / "reports/summary.json", {"pairs": []}
+                            )["pairs"] if pair.get("atlas") == atlas),
+                            None,
+                        ),
+                        candidate,
+                        selection["selected_index"],
+                        page,
+                        "saved",
+                    )
+                    if not source.resource_id.isdigit():
+                        non_numeric.append(source)
+                    elif source.resource_id in seen:
+                        duplicates.append(source)
+                    else:
+                        seen.add(source.resource_id)
+                        selected.append(source)
+            else:
+                summary = _read_json(batch / "reports/summary.json", {"pairs": []})
+                root_names = _read_json(batch / "manifest/names.json", {})
+                for pair in summary.get("pairs", []):
+                    if pair.get("status") != "exact":
+                        continue
+                    atlas = pair["atlas"]
+                    report = _read_json(batch / atlas / "reports/spine-multi-match.json", {})
+                    candidate = pair.get("selected")
+                    if candidate is None:
+                        candidate = next((
+                            key for key, value in root_names.items()
+                            if Path(value).name == Path(report.get("page", "")).name
+                        ), None)
+                    if candidate is None:
+                        skipped.append({"atlas": atlas, "reason": "exact candidate unresolved"})
+                        continue
+                    source = AnimationSource(
+                        batch,
+                        report.get("archive", summary.get("archive", batch.name)),
+                        atlas,
+                        pair.get("skeleton"),
+                        candidate,
+                        0,
+                        report.get("page", root_names.get(candidate, "")),
+                        "exact",
+                    )
+                    if not source.resource_id.isdigit():
+                        non_numeric.append(source)
+                    elif source.resource_id in seen:
+                        duplicates.append(source)
+                    else:
+                        seen.add(source.resource_id)
+                        selected.append(source)
+    return SourceCollection(tuple(selected), tuple(duplicates), tuple(non_numeric), tuple(skipped))
+
+
+def parse_animation_names(output: str) -> list[str]:
+    names = []
+    for line in output.splitlines():
+        value = line.strip()
+        if value and "\t" in value and not value.startswith(">") and value != "Name\tDuration":
+            names.append(value.split("\t", 1)[0].strip())
+    if not names:
+        raise RuntimeError("No animations found")
+    return names
+
+
+def select_tracks(names: list[str]) -> tuple[str, str]:
+    cutin = next(
+        (name for name in ("born_break", "born") if name in names),
+        next((name for name in names if name.startswith("born")), names[0]),
+    )
+    field = next(
+        (name for name in ("battlestand", "idle1") if name in names),
+        names[0],
+    )
+    return cutin, field
+
+
+def _subprocess_env() -> dict:
+    env = os.environ.copy()
+    tool_dir = Path("output/.tools/ffmpeg")
+    tool_dir.mkdir(parents=True, exist_ok=True)
+    executable = tool_dir / "ffmpeg.exe"
+    if not executable.is_file():
+        try:
+            os.link(get_ffmpeg_exe(), executable)
+        except OSError:
+            shutil.copy2(get_ffmpeg_exe(), executable)
+    env["PATH"] = str(tool_dir.resolve()) + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def _query_animations(viewer: Path, skel: Path) -> list[str]:
+    result = subprocess.run(
+        [str(viewer), "query", str(skel), "--animation"],
+        capture_output=True,
+        text=True,
+        env=_subprocess_env(),
+        timeout=300,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"Spine query failed: {result.returncode}: {result.stderr or result.stdout or ''}")
+    return parse_animation_names(result.stdout or "")
+
+
+def _export_webm(viewer: Path, skel: Path, atlas: Path, animation: str, output: Path) -> None:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run([
+        str(viewer), "export", str(skel), "--atlas", str(atlas),
+        "-f", "Custom", "-o", str(output), "-a", animation,
+        "--time", "0", "--no-progress", "--fixed-view", FIXED_VIEW,
+        "--ff-format", "webm", "--ff-codec", "libvpx-vp9",
+        "--ff-pixfmt", "yuva444p", "--ff-args", "-strict experimental -crf 8",
+    ], env=_subprocess_env(), timeout=300, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"Spine export failed: {result.returncode}: {result.stderr or result.stdout or ''}")
+    if not output.is_file() or output.stat().st_size == 0:
+        raise RuntimeError(f"WebM missing or empty: {output}")
+
+
+def _manifest_complete(path: Path) -> bool:
+    document = _read_json(path, None)
+    if not isinstance(document, dict) or document.get("schema_version") != 1:
+        return False
+    if document.get("id") != path.parent.name or not document["id"].isdigit():
+        return False
+    if not isinstance(document.get("source"), dict):
+        return False
+    tracks = document.get("tracks")
+    if not isinstance(tracks, dict):
+        return False
+    for track_name, filename in (("cutin", "cutin.webm"), ("field", "field.webm")):
+        track = tracks.get(track_name)
+        if not isinstance(track, dict) or track.get("file") != filename:
+            return False
+        file = path.parent / filename
+        if not file.is_file() or file.stat().st_size == 0:
+            return False
+    return True
+
+
+def _replace_directory(temporary: Path, destination: Path) -> None:
+    backup = destination.with_name(f".{destination.name}.backup")
+    if backup.exists():
+        shutil.rmtree(backup)
+    if destination.exists():
+        os.replace(destination, backup)
+    try:
+        os.replace(temporary, destination)
+    except Exception:
+        if backup.exists():
+            os.replace(backup, destination)
+        raise
+    if backup.exists():
+        shutil.rmtree(backup)
+
+
+def export_source(
+    source: AnimationSource,
+    session: ReviewSession,
+    output_root: Path,
+    *,
+    force: bool = False,
+) -> str:
+    destination = output_root / source.resource_id
+    if not force and _manifest_complete(destination / "animation.json"):
+        return "skipped"
+    session.set_filter("all")
+    session.index = next(
+        index for index, item in enumerate(session.filtered_items)
+        if item["atlas"] == source.atlas
+    )
+    session.candidate_index = next(
+        index for index, candidate in enumerate(session.current["candidates"][:12])
+        if candidate["signature"] == source.candidate
+    )
+    skel, atlas, _ = session._candidate_bundle()
+    cutin, field = select_tracks(_query_animations(session.viewer, skel))
+    temporary = destination.with_name(f".{destination.name}.tmp")
+    if temporary.exists():
+        shutil.rmtree(temporary)
+    try:
+        _export_webm(session.viewer, skel, atlas, cutin, temporary / "cutin.webm")
+        _export_webm(session.viewer, skel, atlas, field, temporary / "field.webm")
+        document = {
+            "schema_version": 1,
+            "id": source.resource_id,
+            "source": source.to_dict(),
+            "tracks": {
+                "cutin": {
+                    "name": cutin,
+                    "file": "cutin.webm",
+                    "loop": False,
+                    "fps": 30,
+                    "source_rect": [0, 0, 1024, 1024],
+                },
+                "field": {
+                    "name": field,
+                    "file": "field.webm",
+                    "loop": True,
+                    "fps": 30,
+                    "source_rect": [0, 0, 1024, 1024],
+                    "target": "art_window",
+                    "fit": "cover",
+                },
+            },
+        }
+        OutputStore(temporary).write_json("animation.json", document)
+        _replace_directory(temporary, destination)
+    finally:
+        if temporary.exists():
+            shutil.rmtree(temporary)
+    return "exported"
+
+
+def write_player_files(sources: list[AnimationSource], output_root: Path) -> None:
+    store = OutputStore(output_root)
+    existing = _read_json(output_root / "animations.json", [])
+    by_id = {}
+    if isinstance(existing, list):
+        for document in existing:
+            if not isinstance(document, dict):
+                continue
+            resource_id = document.get("id")
+            if not isinstance(resource_id, str) or not resource_id:
+                continue
+            manifest = output_root / resource_id / "animation.json"
+            if _manifest_complete(manifest):
+                by_id[resource_id] = _read_json(manifest, None)
+    for source in sources:
+        document = _read_json(output_root / source.resource_id / "animation.json", None)
+        if _manifest_complete(output_root / source.resource_id / "animation.json"):
+            by_id[source.resource_id] = document
+    documents = [by_id[key] for key in sorted(by_id)]
+    store.write_json("animations.json", documents)
+    store.write_bytes(
+        "animations.js",
+        ("const animations = " + json.dumps(documents, ensure_ascii=False, indent=2) + ";\n").encode("utf-8"),
+    )
+    mapping_path = output_root / "id-map.json"
+    mapping = _read_json(mapping_path, {})
+    if not isinstance(mapping, dict):
+        mapping = {}
+    for source in sources:
+        mapping.setdefault(source.resource_id, {
+            "cutin": {"kind": "card", "id": None},
+            "field": {"kind": "shikigami", "id": None},
+            "card_art": {"kind": "card", "id": None},
+        })
+    store.write_json("id-map.json", mapping)
+    if not (output_root / "index.html").exists():
+        store.write_bytes("index.html", _player_html().encode("utf-8"))
+
+
+def _player_html() -> str:
+    return """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BWPro 动画预览</title><style>
+body{font-family:system-ui,"Microsoft YaHei",sans-serif;background:#10151d;color:#e9edf3;margin:24px}main{max-width:1200px;margin:auto}section{background:#1c2633;border-radius:10px;padding:14px;margin:14px 0}button{margin:6px 6px 6px 0;padding:7px 14px}video{display:block;width:min(100%,720px);max-height:75vh;background:#000;margin-top:10px}small{color:#aab6c5}code{color:#9fd3ff}
+</style></head><body><main><h1>BWPro 动画预览</h1><p>点击 Cut-in 或在场播放。所有资源 ID 与 BWPro ID 的映射请编辑 <code>id-map.json</code>。</p><div id="player"></div><video id="video" controls playsinline preload="none"></video><script src="animations.js"></script><script>
+const root=document.getElementById('player'),video=document.getElementById('video');
+function play(id,kind){video.src=`${id}/${kind}.webm`;video.loop=kind==='field';video.play();}
+for(const item of animations){const section=document.createElement('section');section.innerHTML=`<strong>${item.id}</strong> <small>${item.source.archive} · ${item.source.atlas}</small><br><button>Cut-in</button><button>在场</button>`;const buttons=section.querySelectorAll('button');buttons[0].onclick=()=>play(item.id,'cutin');buttons[1].onclick=()=>play(item.id,'field');root.appendChild(section);}
+</script></main></body></html>"""
+
+
+def export_all(
+    output_root: Path,
+    destination: Path,
+    *,
+    atlases: tuple[str, ...] = (),
+    limit: int = 0,
+    force: bool = False,
+    unpremultiply: bool = True,
+    viewer: Path | None = None,
+) -> dict:
+    collection = collect_animation_sources(output_root)
+    sources = [source for source in collection.sources if not atlases or source.atlas in atlases]
+    if limit:
+        sources = sources[:limit]
+    sessions = {}
+    succeeded = []
+    results = []
+    errors = []
+    for position, source in enumerate(sources, 1):
+        try:
+            if source.batch not in sessions:
+                resources = output_root / RESOURCE_ROOTS[source.batch.name]
+                sessions[source.batch] = ReviewSession(
+                    source.batch, resources, viewer=viewer, unpremultiply=unpremultiply
+                )
+            result = export_source(source, sessions[source.batch], destination, force=force)
+            if result in {"exported", "skipped"}:
+                succeeded.append(source)
+        except Exception as exc:
+            result = "failed"
+            errors.append({
+                "id": source.resource_id,
+                "error": f"{type(exc).__name__}: {exc}",
+            })
+        results.append({"id": source.resource_id, "status": result})
+        if position % 25 == 0 or position == len(sources):
+            print(json.dumps({
+                "progress": position, "total": len(sources),
+                "id": source.resource_id, "status": result,
+            }, ensure_ascii=False), flush=True)
+    write_player_files(succeeded, destination)
+    summary = {
+        "succeeded": sum(result["status"] == "exported" for result in results),
+        "skipped": sum(result["status"] == "skipped" for result in results),
+        "failed": sum(result["status"] not in {"exported", "skipped"} for result in results),
+        "errors": errors,
+        "skipped_sources": list(collection.skipped),
+        "duplicates": [
+            source.to_dict() for source in collection.duplicates
+            if not atlases or source.atlas in atlases
+        ],
+        "non_numeric": [
+            source.to_dict() for source in collection.non_numeric
+            if not atlases or source.atlas in atlases
+        ],
+        "results": results,
+    }
+    OutputStore(destination / "reports").write_json("export.json", summary)
+    return summary

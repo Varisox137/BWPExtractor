@@ -92,6 +92,14 @@ uv run python scripts/match_spine_multi.py output/animation-spine_20261222_13485
 
 默认最多处理 20 个、每个不超过 20 区域的 atlas；`--max-regions 0` 取消区域上限，重复传入 `--atlas SIGNATURE` 可指定 atlas 并绕过这两个限制。候选按 `missing_regions → outside_alpha → region_error` 排序，分别表示空区域数、atlas 区域外 alpha 总量和区域 bbox 误差。`rotate: true` 使用交换后的打包宽高。每项输出完整 JSON 和 top12 区域框诊断图；只有唯一 `missing=0、region_error=0、outside_alpha=0` 的候选才报告 `exact`，否则保留 `needs_review/unmatched`。单张坏图进入 `candidate_errors`，其余候选继续处理，但该 atlas 不自动选择且命令返回 1。几何 exact 仍不等于语义正确。
 
+`export_bwpro_animations.py` 将五个 Spine 批次中所有人工 `saved` 和算法 `exact` 的数字动画统一导出为可直接播放的 WebM 与浏览器索引：
+
+```bash
+uv run python scripts/export_bwpro_animations.py --output-root output --output output/bwpro-animations --viewer .tools/SpineViewer/SpineViewerCLI.exe
+```
+
+`cutin.webm` 优先使用 `born_break/born`，`field.webm` 优先使用 `battlestand/idle1`；导出使用固定 `1024×1024` 视窗、`yuva444p` 和 `CRF 8` 保留色度细节。每项包含 `animation.json`、`cutin.webm` 和 `field.webm`，全局包含 `animations.json`、`animations.js`、`index.html`、`id-map.json` 与 `reports/export.json`。`index.html` 可直接双击播放，不依赖本地服务器；`id-map.json` 只补充缺失条目，不覆盖已有映射。已有完整产物会跳过，`--force` 可重导，`--atlas`、`--limit` 可缩小范围。数字 ID 与 BWPro 的式神/卡牌 ID 必须在 `id-map.json` 中人工确认，未确认时不自动启用。
+
 `dedup_output.py` 对已有输出按 SHA-256 去重，默认根目录为 `output`，也可显式指定：
 
 ```bash
