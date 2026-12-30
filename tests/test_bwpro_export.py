@@ -1,10 +1,15 @@
 import json
 from pathlib import Path
+import threading
 from types import SimpleNamespace
+
+import pytest
 
 from bwp_extractor.bwpro_export import (
     AnimationSource,
+    SourceCollection,
     collect_animation_sources,
+    export_all,
     export_source,
     parse_animation_names,
     select_tracks,
@@ -82,6 +87,7 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     skel = tmp_path / "skel.skel"
     atlas = tmp_path / "atlas.atlas"
     commands = []
+    environments = []
     session = SimpleNamespace(
         viewer=tmp_path / "viewer.exe",
         filtered_items=[{"atlas": "aaaaaaaa"}],
@@ -94,6 +100,7 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
 
     def fake_run(command, **kwargs):
         commands.append(command)
+        environments.append(kwargs["env"])
         if "query" in command:
             return SimpleNamespace(returncode=0, stdout="Name\tDuration\nborn_break\t2\nbattlestand\t3\n")
         output = Path(command[command.index("-o") + 1])
@@ -105,9 +112,10 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     original_run = export_module.subprocess.run
     original_env = export_module._subprocess_env
     export_module.subprocess.run = fake_run
-    export_module._subprocess_env = lambda: {}
+    export_module._subprocess_env = lambda: {"PATH": "fallback"}
+    environment = {}
     try:
-        result = export_source(source, session, tmp_path / "out")
+        result = export_source(source, session, tmp_path / "out", environment=environment)
     finally:
         export_module.subprocess.run = original_run
         export_module._subprocess_env = original_env
@@ -117,6 +125,8 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     assert (tmp_path / "out/28105/cutin.webm").read_bytes() == b"webm"
     assert (tmp_path / "out/28105/field.webm").read_bytes() == b"webm"
     assert any("--fixed-view" in command for command in commands)
+    assert len(environments) == 3
+    assert all(item is environment for item in environments)
     document = json.loads((tmp_path / "out/28105/animation.json").read_text(encoding="utf-8"))
     assert document["tracks"]["cutin"]["name"] == "born_break"
     assert document["tracks"]["field"]["name"] == "battlestand"
@@ -202,3 +212,83 @@ def test_export_source_validates_manifest_and_atomic_failure(tmp_path: Path):
 
     assert (tmp_path / "out/28105/animation.json").read_bytes() == before
     assert not (tmp_path / "out/.28105.tmp").exists()
+
+
+def test_export_all_isolates_workers_and_preserves_result_order(tmp_path: Path):
+    batch = tmp_path / "spine-multi-match-hero1"
+    sources = tuple(
+        AnimationSource(batch, "sample.npk", atlas, "skel", atlas, 0, f"{page}.png", "saved")
+        for atlas, page in (("aaaaaaaa", "1"), ("bbbbbbbb", "2"), ("cccccccc", "3"))
+    )
+    collection = SourceCollection(sources, (), (), ())
+    environment = {"PATH": "shared-ffmpeg"}
+    environment_calls = []
+    session_calls = []
+    export_calls = []
+    completion_order = []
+    player_sources = []
+    both_workers_started = threading.Barrier(2)
+    release_first = threading.Event()
+    main_thread = threading.get_ident()
+
+    import bwp_extractor.bwpro_export as export_module
+    originals = (
+        export_module.collect_animation_sources,
+        export_module._subprocess_env,
+        export_module.ReviewSession,
+        export_module.export_source,
+        export_module.write_player_files,
+    )
+
+    def fake_environment():
+        environment_calls.append(threading.get_ident())
+        return environment
+
+    class FakeSession:
+        def __init__(self, *_args, **_kwargs):
+            session_calls.append(self)
+
+    def fake_export(source, session, _destination, *, force, environment):
+        export_calls.append((source.resource_id, threading.get_ident(), session, environment))
+        if source.resource_id in {"1", "2"}:
+            both_workers_started.wait(timeout=5)
+        if source.resource_id == "1":
+            assert release_first.wait(timeout=5)
+        completion_order.append(source.resource_id)
+        if source.resource_id == "2":
+            release_first.set()
+        if source.resource_id == "3":
+            raise ValueError("bad source")
+        return "skipped" if source.resource_id == "2" else "exported"
+
+    try:
+        export_module.collect_animation_sources = lambda _root: collection
+        export_module._subprocess_env = fake_environment
+        export_module.ReviewSession = FakeSession
+        export_module.export_source = fake_export
+        export_module.write_player_files = lambda selected, _output: player_sources.extend(selected)
+        summary = export_all(tmp_path, tmp_path / "out", workers=2)
+    finally:
+        (
+            export_module.collect_animation_sources,
+            export_module._subprocess_env,
+            export_module.ReviewSession,
+            export_module.export_source,
+            export_module.write_player_files,
+        ) = originals
+
+    assert environment_calls == [main_thread]
+    assert len(session_calls) == 2
+    sessions = {resource_id: session for resource_id, _thread, session, _env in export_calls[:2]}
+    assert sessions["1"] is not sessions["2"]
+    assert all(env is environment for _id, _thread, _session, env in export_calls)
+    assert completion_order.index("2") < completion_order.index("1")
+    assert [item["id"] for item in summary["results"]] == ["1", "2", "3"]
+    assert [item["status"] for item in summary["results"]] == ["exported", "skipped", "failed"]
+    assert summary["succeeded"] == 1
+    assert summary["skipped"] == 1
+    assert summary["failed"] == 1
+    assert summary["errors"] == [{"id": "3", "error": "ValueError: bad source"}]
+    assert [source.resource_id for source in player_sources] == ["1", "2"]
+    with pytest.raises(ValueError, match="workers must be positive"):
+        export_all(tmp_path, tmp_path / "out", workers=0)

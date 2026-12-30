@@ -1,9 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 
 from imageio_ffmpeg import get_ffmpeg_exe
 
@@ -187,12 +189,12 @@ def _subprocess_env() -> dict:
     return env
 
 
-def _query_animations(viewer: Path, skel: Path) -> list[str]:
+def _query_animations(viewer: Path, skel: Path, env: dict | None = None) -> list[str]:
     result = subprocess.run(
         [str(viewer), "query", str(skel), "--animation"],
         capture_output=True,
         text=True,
-        env=_subprocess_env(),
+        env=env if env is not None else _subprocess_env(),
         timeout=300,
     )
     if result.returncode != 0:
@@ -200,7 +202,7 @@ def _query_animations(viewer: Path, skel: Path) -> list[str]:
     return parse_animation_names(result.stdout or "")
 
 
-def _export_webm(viewer: Path, skel: Path, atlas: Path, animation: str, output: Path) -> None:
+def _export_webm(viewer: Path, skel: Path, atlas: Path, animation: str, output: Path, env: dict | None = None) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run([
         str(viewer), "export", str(skel), "--atlas", str(atlas),
@@ -208,7 +210,7 @@ def _export_webm(viewer: Path, skel: Path, atlas: Path, animation: str, output: 
         "--time", "0", "--no-progress", "--fixed-view", FIXED_VIEW,
         "--ff-format", "webm", "--ff-codec", "libvpx-vp9",
         "--ff-pixfmt", "yuva444p", "--ff-args", "-strict experimental -crf 8",
-    ], env=_subprocess_env(), timeout=300, capture_output=True, text=True)
+    ], env=env if env is not None else _subprocess_env(), timeout=300, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"Spine export failed: {result.returncode}: {result.stderr or result.stdout or ''}")
     if not output.is_file() or output.stat().st_size == 0:
@@ -258,6 +260,7 @@ def export_source(
     output_root: Path,
     *,
     force: bool = False,
+    environment: dict | None = None,
 ) -> str:
     destination = output_root / source.resource_id
     if not force and _manifest_complete(destination / "animation.json"):
@@ -272,13 +275,13 @@ def export_source(
         if candidate["signature"] == source.candidate
     )
     skel, atlas, _ = session._candidate_bundle()
-    cutin, field = select_tracks(_query_animations(session.viewer, skel))
+    cutin, field = select_tracks(_query_animations(session.viewer, skel, environment))
     temporary = destination.with_name(f".{destination.name}.tmp")
     if temporary.exists():
         shutil.rmtree(temporary)
     try:
-        _export_webm(session.viewer, skel, atlas, cutin, temporary / "cutin.webm")
-        _export_webm(session.viewer, skel, atlas, field, temporary / "field.webm")
+        _export_webm(session.viewer, skel, atlas, cutin, temporary / "cutin.webm", environment)
+        _export_webm(session.viewer, skel, atlas, field, temporary / "field.webm", environment)
         document = {
             "schema_version": 1,
             "id": source.resource_id,
@@ -370,37 +373,53 @@ def export_all(
     force: bool = False,
     unpremultiply: bool = True,
     viewer: Path | None = None,
+    workers: int = 4,
 ) -> dict:
+    if workers < 1:
+        raise ValueError("workers must be positive")
     collection = collect_animation_sources(output_root)
     sources = [source for source in collection.sources if not atlases or source.atlas in atlases]
     if limit:
         sources = sources[:limit]
-    sessions = {}
+    environment = _subprocess_env()
+    local = threading.local()
+
+    def export_one(source: AnimationSource) -> tuple[str, str | None]:
+        try:
+            if not hasattr(local, "sessions"):
+                local.sessions = {}
+            if source.batch not in local.sessions:
+                resources = output_root / RESOURCE_ROOTS[source.batch.name]
+                local.sessions[source.batch] = ReviewSession(
+                    source.batch, resources, viewer=viewer, unpremultiply=unpremultiply
+                )
+            result = export_source(
+                source,
+                local.sessions[source.batch],
+                destination,
+                force=force,
+                environment=environment,
+            )
+            return result, None
+        except Exception as exc:
+            return "failed", f"{type(exc).__name__}: {exc}"
+
     succeeded = []
     results = []
     errors = []
-    for position, source in enumerate(sources, 1):
-        try:
-            if source.batch not in sessions:
-                resources = output_root / RESOURCE_ROOTS[source.batch.name]
-                sessions[source.batch] = ReviewSession(
-                    source.batch, resources, viewer=viewer, unpremultiply=unpremultiply
-                )
-            result = export_source(source, sessions[source.batch], destination, force=force)
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        outcomes = executor.map(export_one, sources)
+        for position, (source, (result, error)) in enumerate(zip(sources, outcomes), 1):
             if result in {"exported", "skipped"}:
                 succeeded.append(source)
-        except Exception as exc:
-            result = "failed"
-            errors.append({
-                "id": source.resource_id,
-                "error": f"{type(exc).__name__}: {exc}",
-            })
-        results.append({"id": source.resource_id, "status": result})
-        if position % 25 == 0 or position == len(sources):
-            print(json.dumps({
-                "progress": position, "total": len(sources),
-                "id": source.resource_id, "status": result,
-            }, ensure_ascii=False), flush=True)
+            if error is not None:
+                errors.append({"id": source.resource_id, "error": error})
+            results.append({"id": source.resource_id, "status": result})
+            if position % 25 == 0 or position == len(sources):
+                print(json.dumps({
+                    "progress": position, "total": len(sources),
+                    "id": source.resource_id, "status": result,
+                }, ensure_ascii=False), flush=True)
     write_player_files(succeeded, destination)
     summary = {
         "succeeded": sum(result["status"] == "exported" for result in results),
