@@ -156,6 +156,23 @@ def test_bleed_preserves_separated_visible_colors_across_rounds():
     assert result.getpixel((2, 0)) == (0, 255, 0, 255)
 
 
+def test_normalize_applies_bleed_to_straight_alpha(tmp_path: Path):
+    source = tmp_path / "straight.png"
+    image = Image.new("RGBA", (3, 1), (0, 0, 0, 0))
+    image.putpixel((0, 0), (255, 0, 0, 255))
+    image.save(source)
+    store = OutputStore(tmp_path / "output")
+    original_bytes = source.read_bytes()
+
+    normalized, changed = normalize_straight_alpha(source, store, "normalized/spine/sample.npk")
+
+    assert changed
+    assert normalized != source
+    with Image.open(normalized) as result:
+        assert result.getpixel((1, 0)) == (255, 0, 0, 0)
+    assert source.read_bytes() == original_bytes
+
+
 def test_bright_straight_alpha_is_not_premultiplied():
     image = solid_image((8, 8), (255, 200, 100, 128))
 
@@ -198,7 +215,7 @@ def test_executor_lazy_initialization_is_thread_safe():
         alpha_module._EXECUTOR = previous
 
 
-def test_normalize_caches_by_source_hash_and_leaves_straight_source_uncached(tmp_path: Path):
+def test_normalize_caches_by_source_hash_and_leaves_unchanged_source_uncached(tmp_path: Path):
     source = tmp_path / "source.png"
     pma_test_image().save(source)
     store = OutputStore(tmp_path / "output")

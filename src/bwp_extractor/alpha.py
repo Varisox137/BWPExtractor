@@ -155,9 +155,9 @@ def normalize_straight_alpha(
             return target, True
     with Image.open(io.BytesIO(source_bytes)) as image:
         rgba = image.convert("RGBA")
-    if not is_likely_premultiplied(rgba):
+    converted = bleed_transparent_rgb(unpremultiply(rgba) if is_likely_premultiplied(rgba) else rgba)
+    if converted.tobytes() == rgba.tobytes():
         return source, False
-    converted = bleed_transparent_rgb(unpremultiply(rgba))
     buffer = io.BytesIO()
     converted.save(buffer, "PNG", compress_level=1)
     store.write_bytes(relative, buffer.getvalue())
