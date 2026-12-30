@@ -75,6 +75,16 @@ def test_bleed_default_stops_after_four_pixels():
     assert result.getpixel((5, 1)) == (0, 0, 0, 0)
 
 
+def test_sparse_saturated_edges_are_accepted_when_other_pma_evidence_is_strong():
+    image = pma_test_image()
+    for index in range(1, 8):
+        alpha = 32 + (index % 16) * 8
+        base = (200, 100, 50)
+        image.putpixel((index % 8, index // 8), (*[round(channel * alpha / 255) for channel in base], alpha))
+
+    assert is_likely_premultiplied(image)
+
+
 def test_bright_straight_alpha_is_not_premultiplied():
     image = solid_image((8, 8), (255, 200, 100, 128))
 

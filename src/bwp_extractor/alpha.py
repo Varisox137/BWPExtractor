@@ -34,7 +34,7 @@ def is_likely_premultiplied(image: Image.Image) -> bool:
             ratio_buckets[min(1000, (maximum * 1000 + alpha - 1) // alpha)] += 1
     if (
         partial < 32 or alpha_variety < 16
-        or within / partial < 0.99 or near_full / partial < 0.05
+        or within / partial < 0.99 or near_full / partial < 0.01
     ):
         return False
     median_target = partial // 2 + 1
