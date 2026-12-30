@@ -22,6 +22,8 @@ def format_candidate_details(candidate: dict, match_type: str) -> str:
 
 
 class ReviewApp:
+    _refreshing = False
+
     def __init__(self, session: ReviewSession):
         self.session = session
         self.root = tk.Tk()
@@ -91,6 +93,17 @@ class ReviewApp:
         ttk.Label(bottom, textvariable=self.status, foreground="#53616f").pack(side="left")
 
     def refresh(self) -> None:
+        if self._refreshing:
+            return
+        view = self.atlas_list.yview()
+        self._refreshing = True
+        try:
+            self._refresh()
+        finally:
+            self._refreshing = False
+            self.atlas_list.yview_moveto(view[0])
+
+    def _refresh(self) -> None:
         self.atlas_list.delete(0, "end")
         for child in self.candidates.winfo_children():
             child.destroy()
@@ -102,6 +115,7 @@ class ReviewApp:
         if not items:
             self.status.set("没有匹配当前条件的 atlas")
             return
+        self.atlas_list.selection_clear(0, "end")
         self.atlas_list.selection_set(self.session.index)
         current = self.session.current
         ttk.Label(
@@ -167,6 +181,8 @@ class ReviewApp:
         self.refresh()
 
     def select_atlas(self, _event=None) -> None:
+        if self._refreshing:
+            return
         selection = self.atlas_list.curselection()
         if selection:
             self.session.index = selection[0]

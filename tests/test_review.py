@@ -392,7 +392,7 @@ def test_review_app_empty_refresh_destroys_stale_candidates():
     child.destroy = lambda: setattr(child, "destroyed", True)
     app = ReviewApp.__new__(ReviewApp)
     app.session = SimpleNamespace(filtered_items=[])
-    app.atlas_list = SimpleNamespace(delete=lambda *_: None)
+    app.atlas_list = SimpleNamespace(delete=lambda *_: None, yview=lambda *args: args if args else (0.0, 1.0), yview_moveto=lambda _fraction: None)
     app.candidates = SimpleNamespace(winfo_children=lambda: [child])
     app.images = [object()]
     app.status = TextVariable()
@@ -540,6 +540,8 @@ def test_review_app_refresh_shows_design_details_and_hints(monkeypatch):
     )
     app.atlas_list = SimpleNamespace(
         delete=lambda *_: None, insert=lambda *_: None, selection_set=lambda *_: None,
+        selection_clear=lambda *_: None, yview=lambda *args: args if args else (0.0, 1.0),
+        yview_moveto=lambda _fraction: None,
     )
     app.candidates = SimpleNamespace(winfo_children=lambda: [])
     app.images = []
@@ -737,3 +739,82 @@ def test_review_preview_unpremultiplies_pma_candidate_and_can_disable(tmp_path: 
     disabled.preview()
     with Image.open(bundled) as image:
         assert image.convert("RGBA").getpixel((0, 0)) == source_pixel
+
+
+def test_review_app_refresh_preserves_scroll_and_does_not_reselect_atlas(monkeypatch):
+    class Widget:
+        def __init__(self, _parent, **kwargs):
+            self.kwargs = kwargs
+
+        def grid(self, **_kwargs):
+            pass
+
+        def configure(self, **_kwargs):
+            pass
+
+    class Listbox:
+        def __init__(self, app):
+            self.app = app
+            self.view = (0.65, 0.95)
+
+        def delete(self, *_args):
+            self.view = (0.0, 1.0)
+
+        def insert(self, *_args):
+            pass
+
+        def selection_set(self, index):
+            self.app.select_atlas()
+
+        def curselection(self):
+            return (2,)
+
+        def selection_clear(self, *_args):
+            pass
+
+        def yview_moveto(self, fraction):
+            self.view = (fraction, min(1.0, fraction + 0.3))
+
+        def yview(self, *args):
+            if args:
+                self.view = args
+            return self.view
+
+    monkeypatch.setattr(ReviewApp.refresh.__globals__["tk"], "Button", Widget)
+    monkeypatch.setattr(ReviewApp.refresh.__globals__["ttk"], "Label", Widget)
+    candidate = {
+        "signature": "dddddddd", "bbox": [2, 2, 6, 7], "score": 2,
+        "position_error": 1, "size_error": 1,
+    }
+    current = {
+        "atlas": "cccccccc", "page": "page.png", "skeleton": "skel",
+        "status": "needs_review", "candidates": [candidate], "error": None,
+        "match_type": "single",
+    }
+    app = ReviewApp.__new__(ReviewApp)
+    app.session = SimpleNamespace(
+        archive="sample.npk",
+        filtered_items=[current, current, current],
+        current=current,
+        index=2,
+        candidate_index=1,
+        progress={"selections": {}},
+        status={
+            "selected": 0, "remaining": 3, "total": 3, "needs_review": 3,
+            "exact": 0, "unsupported": 0, "error": 0,
+        },
+        shared_exact={},
+        frequent_top_candidates=[],
+        restore_candidate=lambda: setattr(app.session, "candidate_index", 0),
+        _read_resource=lambda _relative: (_ for _ in ()).throw(ValueError("no image")),
+    )
+    app.atlas_list = Listbox(app)
+    app.candidates = SimpleNamespace(winfo_children=lambda: [])
+    app.images = []
+    app.status = TextVariable()
+
+    app.refresh()
+
+    assert app.atlas_list.view == (0.65, 0.95)
+    assert app.session.index == 2
+    assert app.session.candidate_index == 1
