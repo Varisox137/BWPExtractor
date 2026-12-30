@@ -15,6 +15,7 @@ def main(argv=None) -> int:
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--no-unpremultiply", action="store_true")
     parser.add_argument("--viewer", type=Path)
+    parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args(argv)
     if args.limit < 0:
         parser.error("--limit must be non-negative")
@@ -26,6 +27,7 @@ def main(argv=None) -> int:
         force=args.force,
         unpremultiply=not args.no_unpremultiply,
         viewer=args.viewer,
+        workers=args.workers,
     )
     print(json.dumps({key: value for key, value in summary.items() if key != "results"}, ensure_ascii=False))
     return 1 if summary["failed"] else 0

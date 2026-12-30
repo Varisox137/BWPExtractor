@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import runpy
 import threading
 from types import SimpleNamespace
 
@@ -292,3 +293,17 @@ def test_export_all_isolates_workers_and_preserves_result_order(tmp_path: Path):
     assert [source.resource_id for source in player_sources] == ["1", "2"]
     with pytest.raises(ValueError, match="workers must be positive"):
         export_all(tmp_path, tmp_path / "out", workers=0)
+
+
+def test_export_cli_forwards_workers(monkeypatch):
+    main = runpy.run_path("scripts/export_bwpro_animations.py")["main"]
+    received = {}
+
+    def fake_export(*_args, **kwargs):
+        received.update(kwargs)
+        return {"failed": 0, "results": []}
+
+    monkeypatch.setitem(main.__globals__, "export_all", fake_export)
+
+    assert main(["--workers", "3"]) == 0
+    assert received["workers"] == 3
