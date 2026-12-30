@@ -124,6 +124,38 @@ def unpremultiply(image: Image.Image) -> Image.Image:
     return Image.frombytes("RGBA", rgba.size, bytes(data))
 
 
+def premultiply(image: Image.Image) -> Image.Image:
+    rgba = image if image.mode == "RGBA" else image.convert("RGBA")
+    data = bytearray(rgba.tobytes())
+    for index in range(0, len(data), 4):
+        alpha = data[index + 3]
+        for channel in range(3):
+            offset = index + channel
+            data[offset] = (data[offset] * alpha + 127) // 255
+    return Image.frombytes("RGBA", rgba.size, bytes(data))
+
+
+def fill_low_alpha_from_lower_level(
+    image: Image.Image,
+    factor: int = 2,
+    alpha_threshold: int = 128,
+) -> Image.Image:
+    if factor < 2:
+        raise ValueError("factor must be at least 2")
+    if not 0 <= alpha_threshold <= 255:
+        raise ValueError("alpha_threshold must be between 0 and 255")
+    rgba = image if image.mode == "RGBA" else image.convert("RGBA")
+    small_size = (max(1, rgba.width // factor), max(1, rgba.height // factor))
+    lower = premultiply(rgba).resize(small_size, Image.Resampling.LANCZOS)
+    lower = lower.resize(rgba.size, Image.Resampling.LANCZOS)
+    lower = unpremultiply(lower).tobytes()
+    data = bytearray(rgba.tobytes())
+    for index in range(0, len(data), 4):
+        if data[index + 3] < alpha_threshold and lower[index + 3] > 0:
+            data[index:index + 3] = lower[index:index + 3]
+    return Image.frombytes("RGBA", rgba.size, bytes(data))
+
+
 def normalize_straight_alpha(
     source: Path,
     store: OutputStore,
@@ -131,7 +163,7 @@ def normalize_straight_alpha(
 ) -> tuple[Path, bool]:
     source_bytes = source.read_bytes()
     digest = sha256(source_bytes).hexdigest()
-    relative = f"{cache_prefix}/{digest}.straight-bleed4-v3.png"
+    relative = f"{cache_prefix}/{digest}.straight-bleed4-mip2-v4.png"
     target = store.path(relative)
     if target.is_file():
         try:
@@ -145,7 +177,7 @@ def normalize_straight_alpha(
         rgba = image.convert("RGBA")
     if not is_likely_premultiplied(rgba):
         return source, False
-    converted = bleed_transparent_rgb(unpremultiply(rgba))
+    converted = fill_low_alpha_from_lower_level(bleed_transparent_rgb(unpremultiply(rgba)))
     buffer = io.BytesIO()
     converted.save(buffer, "PNG")
     store.write_bytes(relative, buffer.getvalue())

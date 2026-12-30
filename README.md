@@ -116,7 +116,7 @@ uv run python scripts/review_spine.py output/spine-multi-match-spine \
 
 程序按单项报告自动识别单区域或多区域格式。多区域候选显示 `missing/matched/region_error/outside`，单区域仍显示 `score/bbox/position_error/size_error`。两种格式都默认高亮 top1，但只有明确保存才记录人工选择，不会把第一名自动记为 selected 或 probable。默认 `needs_review` 只列尚未人工确认的条目；已保存项移入下拉框的 `saved`，并在其中恢复当时选择的候选，算法状态本身不改写。
 
-Spine 组包默认检测高置信度的预乘 alpha PNG，并转换为直通 alpha，再向全透明区域做 4 像素 RGB 颜色扩散后预览或播放，减少人体小部件的灰黑晕边；颜色扩散阶段不改 alpha 或非零 alpha 像素的 RGB。派生图按源 SHA-256 缓存到 `normalized/spine/<archive>/`，原始 raw、converted 和 manifest 不变；`--no-unpremultiply` 可关闭该处理。检测要求足够多的半透明像素、至少 16 种 alpha、至少 99% 满足 `max(RGB)<=alpha`、至少 5% 接近饱和比例、RGB/alpha 中位数不超过 0.9，且全透明像素至少 99% 为黑色，避免把暗色直通图误判为预乘。
+Spine 组包默认检测高置信度的预乘 alpha PNG，并转换为直通 alpha，再向全透明区域做 4 像素 RGB 颜色扩散，最后用 alpha 加权的 1/2 分辨率层修复低 alpha 边缘后预览或播放，减少人体小部件的灰黑晕边；低层取色可能轻微柔化边缘，alpha>=128 的像素保持原色。派生图按源 SHA-256 缓存到 `normalized/spine/<archive>/`，原始 raw、converted 和 manifest 不变；`--no-unpremultiply` 可关闭该处理。检测要求足够多的半透明像素、至少 16 种 alpha、至少 99% 满足 `max(RGB)<=alpha`、至少 5% 接近饱和比例、RGB/alpha 中位数不超过 0.9，且全透明像素至少 99% 为黑色，避免把暗色直通图误判为预乘。
 
 可用 `--spine-viewer` 指定 SpineViewerCLI，`--spine-viewer-gui` 指定 SpineViewer GUI（默认为 CLI 同目录的 `SpineViewer.exe`）。`←/→` 切换 atlas，`↑/↓` 在前 12 个候选中移动，`Enter` 保存当前选择，`Ctrl+S` 保存并跳到下一未复核组，`Space` 生成首帧预览，`P` 或顶部“播放当前候选”按钮用 SpineViewer GUI 播放当前候选，`F` 循环状态过滤。搜索框和过滤器获得焦点时，普通文本与方向键输入不触发全局快捷键。
 
