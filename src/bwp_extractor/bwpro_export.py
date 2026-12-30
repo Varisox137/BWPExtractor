@@ -194,7 +194,7 @@ def _query_animations(viewer: Path, skel: Path, env: dict | None = None) -> list
         [str(viewer), "query", str(skel), "--animation"],
         capture_output=True,
         text=True,
-        env=env or _subprocess_env(),
+        env=env if env is not None else _subprocess_env(),
         timeout=300,
     )
     if result.returncode != 0:
@@ -210,7 +210,7 @@ def _export_webm(viewer: Path, skel: Path, atlas: Path, animation: str, output: 
         "--time", "0", "--no-progress", "--fixed-view", FIXED_VIEW,
         "--ff-format", "webm", "--ff-codec", "libvpx-vp9",
         "--ff-pixfmt", "yuva444p", "--ff-args", "-strict experimental -crf 8",
-    ], env=env or _subprocess_env(), timeout=300, capture_output=True, text=True)
+    ], env=env if env is not None else _subprocess_env(), timeout=300, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"Spine export failed: {result.returncode}: {result.stderr or result.stdout or ''}")
     if not output.is_file() or output.stat().st_size == 0:
@@ -408,18 +408,18 @@ def export_all(
     results = []
     errors = []
     with ThreadPoolExecutor(max_workers=workers) as executor:
-        outcomes = list(executor.map(export_one, sources))
-    for position, (source, (result, error)) in enumerate(outcomes, 1):
-        if result in {"exported", "skipped"}:
-            succeeded.append(source)
-        if error is not None:
-            errors.append({"id": source.resource_id, "error": error})
-        results.append({"id": source.resource_id, "status": result})
-        if position % 25 == 0 or position == len(sources):
-            print(json.dumps({
-                "progress": position, "total": len(sources),
-                "id": source.resource_id, "status": result,
-            }, ensure_ascii=False), flush=True)
+        outcomes = executor.map(export_one, sources)
+        for position, (source, (result, error)) in enumerate(zip(sources, outcomes), 1):
+            if result in {"exported", "skipped"}:
+                succeeded.append(source)
+            if error is not None:
+                errors.append({"id": source.resource_id, "error": error})
+            results.append({"id": source.resource_id, "status": result})
+            if position % 25 == 0 or position == len(sources):
+                print(json.dumps({
+                    "progress": position, "total": len(sources),
+                    "id": source.resource_id, "status": result,
+                }, ensure_ascii=False), flush=True)
     write_player_files(succeeded, destination)
     summary = {
         "succeeded": sum(result["status"] == "exported" for result in results),
