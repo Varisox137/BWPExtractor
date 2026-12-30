@@ -82,6 +82,7 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     skel = tmp_path / "skel.skel"
     atlas = tmp_path / "atlas.atlas"
     commands = []
+    environments = []
     session = SimpleNamespace(
         viewer=tmp_path / "viewer.exe",
         filtered_items=[{"atlas": "aaaaaaaa"}],
@@ -94,6 +95,7 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
 
     def fake_run(command, **kwargs):
         commands.append(command)
+        environments.append(kwargs["env"])
         if "query" in command:
             return SimpleNamespace(returncode=0, stdout="Name\tDuration\nborn_break\t2\nbattlestand\t3\n")
         output = Path(command[command.index("-o") + 1])
@@ -106,8 +108,9 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     original_env = export_module._subprocess_env
     export_module.subprocess.run = fake_run
     export_module._subprocess_env = lambda: {}
+    environment = {"PATH": "shared-ffmpeg"}
     try:
-        result = export_source(source, session, tmp_path / "out")
+        result = export_source(source, session, tmp_path / "out", environment=environment)
     finally:
         export_module.subprocess.run = original_run
         export_module._subprocess_env = original_env
@@ -117,6 +120,7 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     assert (tmp_path / "out/28105/cutin.webm").read_bytes() == b"webm"
     assert (tmp_path / "out/28105/field.webm").read_bytes() == b"webm"
     assert any("--fixed-view" in command for command in commands)
+    assert environments == [environment, environment, environment]
     document = json.loads((tmp_path / "out/28105/animation.json").read_text(encoding="utf-8"))
     assert document["tracks"]["cutin"]["name"] == "born_break"
     assert document["tracks"]["field"]["name"] == "battlestand"
