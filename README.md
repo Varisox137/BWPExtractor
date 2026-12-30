@@ -98,7 +98,7 @@ uv run python scripts/match_spine_multi.py output/animation-spine_20261222_13485
 uv run python scripts/export_bwpro_animations.py --output-root output --output output/bwpro-animations --viewer .tools/SpineViewer/SpineViewerCLI.exe
 ```
 
-`cutin.webm` 优先使用 `born_break/born`，`field.webm` 优先使用 `battlestand/idle1`；导出使用固定 `1024×1024` 视窗、`yuva444p` 和 `CRF 8` 保留色度细节。每项包含 `animation.json`、`cutin.webm` 和 `field.webm`，全局包含 `animations.json`、`animations.js`、`index.html`、`id-map.json` 与 `reports/export.json`。`index.html` 可直接双击播放，不依赖本地服务器；`id-map.json` 只补充缺失条目，不覆盖已有映射。已有完整产物会跳过，`--force` 可重导，`--atlas`、`--limit` 可缩小范围。数字 ID 与 BWPro 的式神/卡牌 ID 必须在 `id-map.json` 中人工确认，未确认时不自动启用。
+`cutin.webm` 优先使用 `born_break/born`，`field.webm` 优先使用 `battlestand/idle1`；导出使用固定 `1024×1024` 视窗、带透明背景的 VP9 Profile 0 `yuva420p` 和 `CRF 8`，兼顾画面细节与系统播放器兼容性。旧的不透明 444 产物会因清单缺少 `pixel_format: yuva420p` 而自动重导。每项包含 `animation.json`、`cutin.webm` 和 `field.webm`，全局包含 `animations.json`、`animations.js`、`index.html`、`id-map.json` 与 `reports/export.json`。`index.html` 可直接双击播放，不依赖本地服务器；`id-map.json` 只补充缺失条目，不覆盖已有映射。已有完整产物会跳过，`--force` 可重导，`--atlas`、`--limit` 可缩小范围。数字 ID 与 BWPro 的式神/卡牌 ID 必须在 `id-map.json` 中人工确认，未确认时不自动启用。
 
 `dedup_output.py` 对已有输出按 SHA-256 去重，默认根目录为 `output`，也可显式指定：
 
