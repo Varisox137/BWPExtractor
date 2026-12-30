@@ -126,9 +126,13 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     assert (tmp_path / "out/28105/cutin.webm").read_bytes() == b"webm"
     assert (tmp_path / "out/28105/field.webm").read_bytes() == b"webm"
     assert any("--fixed-view" in command for command in commands)
+    exports = [command for command in commands if "export" in command]
+    assert all(command[command.index("--ff-pixfmt") + 1] == "yuva420p" for command in exports)
+    assert all(command[command.index("--color") + 1] == "#00000000" for command in exports)
     assert len(environments) == 3
     assert all(item is environment for item in environments)
     document = json.loads((tmp_path / "out/28105/animation.json").read_text(encoding="utf-8"))
+    assert document["pixel_format"] == "yuva420p"
     assert document["tracks"]["cutin"]["name"] == "born_break"
     assert document["tracks"]["field"]["name"] == "battlestand"
     assert document["tracks"]["field"]["target"] == "art_window"
@@ -188,7 +192,16 @@ def test_export_source_validates_manifest_and_atomic_failure(tmp_path: Path):
 
     try:
         (tmp_path / "out/28105").mkdir(parents=True)
-        (tmp_path / "out/28105/animation.json").write_text("{}", encoding="utf-8")
+        legacy_manifest = {
+            "schema_version": 1,
+            "id": "28105",
+            "source": {},
+            "tracks": {
+                "cutin": {"file": "cutin.webm"},
+                "field": {"file": "field.webm"},
+            },
+        }
+        (tmp_path / "out/28105/animation.json").write_text(json.dumps(legacy_manifest), encoding="utf-8")
         (tmp_path / "out/28105/cutin.webm").write_bytes(b"old")
         (tmp_path / "out/28105/field.webm").write_bytes(b"old")
         export_module.subprocess.run = fake_run

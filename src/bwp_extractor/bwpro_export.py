@@ -208,8 +208,9 @@ def _export_webm(viewer: Path, skel: Path, atlas: Path, animation: str, output: 
         str(viewer), "export", str(skel), "--atlas", str(atlas),
         "-f", "Custom", "-o", str(output), "-a", animation,
         "--time", "0", "--no-progress", "--fixed-view", FIXED_VIEW,
+        "--color", "#00000000",
         "--ff-format", "webm", "--ff-codec", "libvpx-vp9",
-        "--ff-pixfmt", "yuva444p", "--ff-args", "-strict experimental -crf 8",
+        "--ff-pixfmt", "yuva420p", "--ff-args", "-strict experimental -crf 8",
     ], env=env if env is not None else _subprocess_env(), timeout=300, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"Spine export failed: {result.returncode}: {result.stderr or result.stdout or ''}")
@@ -220,6 +221,8 @@ def _export_webm(viewer: Path, skel: Path, atlas: Path, animation: str, output: 
 def _manifest_complete(path: Path) -> bool:
     document = _read_json(path, None)
     if not isinstance(document, dict) or document.get("schema_version") != 1:
+        return False
+    if document.get("pixel_format") != "yuva420p":
         return False
     if document.get("id") != path.parent.name or not document["id"].isdigit():
         return False
@@ -284,6 +287,7 @@ def export_source(
         _export_webm(session.viewer, skel, atlas, field, temporary / "field.webm", environment)
         document = {
             "schema_version": 1,
+            "pixel_format": "yuva420p",
             "id": source.resource_id,
             "source": source.to_dict(),
             "tracks": {
