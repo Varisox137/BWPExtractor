@@ -122,7 +122,7 @@ uv run python scripts/review_spine.py output/spine-multi-match-spine \
   --resources output/animation-spine_20261222_134859
 ```
 
-程序按单项报告自动识别单区域或多区域格式。多区域候选显示 `missing/matched/region_error/outside`，单区域仍显示 `score/bbox/position_error/size_error`。两种格式都默认高亮 top1，但只有明确保存才记录人工选择，不会把第一名自动记为 selected 或 probable。默认 `needs_review` 只列尚未人工确认的条目，并排除同一 NPK 的所有 `spine-batch-*` 与 `spine-multi-match-*` 中已人工 `saved` 的图片签名；其他 NPK 的 saved 和算法 exact 不参与排除。已保存项移入下拉框的 `saved`，并在其中恢复当时选择的候选，算法状态本身不改写。
+程序按单项报告自动识别单区域或多区域格式。多区域候选显示 `missing/matched/region_error/outside`，单区域仍显示 `score/bbox/position_error/size_error`。两种格式都默认高亮 top1，但只有明确保存才记录人工选择，不会把第一名自动记为 selected 或 probable。默认 `needs_review` 只列尚未人工确认的条目，并在 atlas 条目和候选图片两个层面排除同一 NPK 的所有 `spine-batch-*` 与 `spine-multi-match-*` 中已人工 `saved` 的记录；其他 NPK 的 saved 和算法 exact 不参与排除。已保存项移入下拉框的 `saved`，并在其中恢复当时选择的候选，算法状态本身不改写。
 
 Spine 组包默认仅对高置信度预乘 alpha PNG 解除预乘，但会对所有 RGBA 图片做 3 像素 RGB 颜色扩散后预览或播放，减少人体小部件的灰黑晕边；颜色扩散阶段不改 alpha 或非零 alpha 像素的 RGB。规范化使用 Pillow C 运算，2048×2048 图片首次处理约 2 秒，之后复用缓存。派生图按源 SHA-256 缓存到 `normalized/spine/<archive>/`，原始 raw、converted 和 manifest 不变；`--no-unpremultiply` 可关闭该处理。检测要求足够多的半透明像素、至少 16 种 alpha、至少 99% 满足 `max(RGB)<=alpha`、至少 1% 接近饱和比例、RGB/alpha 中位数不超过 0.9，且全透明像素至少 99% 为黑色，避免把暗色直通图误判为预乘。
 

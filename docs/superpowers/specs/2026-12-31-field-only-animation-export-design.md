@@ -28,7 +28,7 @@
 
 左侧 atlas 按解析出的 `page` 文件名自然排序：忽略大小写、数字按数值比较，同名再按 atlas 保证稳定顺序；只改变列表顺序，不修改原始报告或人工记录。
 
-在 `needs_review` 过滤下，排除同一 NPK 的所有 `spine-batch-*` 与 `spine-multi-match-*` 中已经被人工 `saved` 的图片签名。其他 NPK 的 saved 和算法 exact 不参与排除。过滤仅作用于待复核候选，不改变 `exact/saved` 自身记录，也不从原始报告中删除数据；保存新候选后立即更新已用集合。零候选时禁止保存并明确显示原因。
+在 `needs_review` 过滤下，在 atlas 条目和候选图片两个层面排除同一 NPK 的所有 `spine-batch-*` 与 `spine-multi-match-*` 中已经被人工 `saved` 的记录。其他 NPK 的 saved 和算法 exact 不参与排除。过滤仅作用于待复核候选，不改变 `exact/saved` 自身记录，也不从原始报告中删除数据；保存新候选后立即更新已用集合。零候选时禁止保存并明确显示原因。
 
 当前 268 个单图 `needs_review` 中有 262 个超过 12 候选。按上述同 NPK saved 规则过滤后，候选总数由 43,845 降为 10,800，当前有 4 个零候选分组。
 
