@@ -14,6 +14,11 @@ from bwp_extractor.review import ReviewSession
 
 
 BATCHES = (
+    "spine-batch-main",
+    "spine-batch-hero1",
+    "spine-batch-hero2",
+    "spine-batch-hero3",
+    "spine-batch-scenerio",
     "spine-multi-match-spine",
     "spine-multi-match-hero1",
     "spine-multi-match-hero2",
@@ -21,13 +26,18 @@ BATCHES = (
     "spine-multi-match-scenerio",
 )
 RESOURCE_ROOTS = {
+    "spine-batch-main": "animation-spine_20261222_134859",
+    "spine-batch-hero1": "animation-spine-hero1_20261222_041656",
+    "spine-batch-hero2": "animation-spine-hero2_20261222_041926",
+    "spine-batch-hero3": "animation-spine-hero3_20261222_042354",
+    "spine-batch-scenerio": "animation-scenerio_20261222_140144",
     "spine-multi-match-spine": "animation-spine_20261222_134859",
     "spine-multi-match-hero1": "animation-spine-hero1_20261222_041656",
     "spine-multi-match-hero2": "animation-spine-hero2_20261222_041926",
     "spine-multi-match-hero3": "animation-spine-hero3_20261222_042354",
     "spine-multi-match-scenerio": "animation-scenerio_20261222_140144",
 }
-FIXED_VIEW = "w=1024,h=1024,x=0,y=0,s=1"
+FIXED_VIEW = "w=2048,h=2048,x=0,y=0,s=2"
 
 
 @dataclass(frozen=True)
@@ -74,12 +84,29 @@ def _read_json(path: Path, default):
         return default
 
 
+def _match_report(batch: Path, atlas: str) -> dict:
+    single = batch / atlas / "reports/spine-image-match.json"
+    if single.is_file():
+        return _read_json(single, {})
+    return _read_json(batch / atlas / "reports/spine-multi-match.json", {})
+
+
 def collect_animation_sources(output_root: Path) -> SourceCollection:
     selected = []
     duplicates = []
     non_numeric = []
     skipped = []
     seen = set()
+
+    def append(source: AnimationSource) -> None:
+        if not source.resource_id.isdigit():
+            non_numeric.append(source)
+        elif source.resource_id in seen:
+            duplicates.append(source)
+        else:
+            seen.add(source.resource_id)
+            selected.append(source)
+
     for source_status in ("saved", "exact"):
         for batch_name in BATCHES:
             batch = output_root / batch_name
@@ -92,7 +119,7 @@ def collect_animation_sources(output_root: Path) -> SourceCollection:
                         skipped.append({"atlas": atlas, "reason": "saved manifest missing", "candidate": candidate})
                         continue
                     page = Path(names[candidate]).name
-                    report = _read_json(batch / atlas / "reports/spine-multi-match.json", {})
+                    report = _match_report(batch, atlas)
                     source = AnimationSource(
                         batch,
                         report.get("archive", batch.name),
@@ -108,13 +135,7 @@ def collect_animation_sources(output_root: Path) -> SourceCollection:
                         page,
                         "saved",
                     )
-                    if not source.resource_id.isdigit():
-                        non_numeric.append(source)
-                    elif source.resource_id in seen:
-                        duplicates.append(source)
-                    else:
-                        seen.add(source.resource_id)
-                        selected.append(source)
+                    append(source)
             else:
                 summary = _read_json(batch / "reports/summary.json", {"pairs": []})
                 root_names = _read_json(batch / "manifest/names.json", {})
@@ -122,7 +143,7 @@ def collect_animation_sources(output_root: Path) -> SourceCollection:
                     if pair.get("status") != "exact":
                         continue
                     atlas = pair["atlas"]
-                    report = _read_json(batch / atlas / "reports/spine-multi-match.json", {})
+                    report = _match_report(batch, atlas)
                     candidate = pair.get("selected")
                     if candidate is None:
                         candidate = next((
@@ -142,13 +163,7 @@ def collect_animation_sources(output_root: Path) -> SourceCollection:
                         report.get("page", root_names.get(candidate, "")),
                         "exact",
                     )
-                    if not source.resource_id.isdigit():
-                        non_numeric.append(source)
-                    elif source.resource_id in seen:
-                        duplicates.append(source)
-                    else:
-                        seen.add(source.resource_id)
-                        selected.append(source)
+                    append(source)
     return SourceCollection(tuple(selected), tuple(duplicates), tuple(non_numeric), tuple(skipped))
 
 
@@ -163,16 +178,8 @@ def parse_animation_names(output: str) -> list[str]:
     return names
 
 
-def select_tracks(names: list[str]) -> tuple[str, str]:
-    cutin = next(
-        (name for name in ("born_break", "born") if name in names),
-        next((name for name in names if name.startswith("born")), names[0]),
-    )
-    field = next(
-        (name for name in ("battlestand", "idle1") if name in names),
-        names[0],
-    )
-    return cutin, field
+def select_field_track(names: list[str]) -> str:
+    return next((name for name in ("battlestand", "idle1") if name in names), names[0])
 
 
 def _subprocess_env() -> dict:
@@ -210,7 +217,7 @@ def _export_webm(viewer: Path, skel: Path, atlas: Path, animation: str, output: 
         "--time", "0", "--no-progress", "--fixed-view", FIXED_VIEW,
         "--color", "#00000000",
         "--ff-format", "webm", "--ff-codec", "libvpx-vp9",
-        "--ff-pixfmt", "yuva420p", "--ff-args", "-strict experimental -crf 8",
+        "--ff-pixfmt", "yuva420p", "--ff-args", "-strict experimental -crf 4",
     ], env=env if env is not None else _subprocess_env(), timeout=300, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"Spine export failed: {result.returncode}: {result.stderr or result.stdout or ''}")
@@ -220,25 +227,26 @@ def _export_webm(viewer: Path, skel: Path, atlas: Path, animation: str, output: 
 
 def _manifest_complete(path: Path) -> bool:
     document = _read_json(path, None)
-    if not isinstance(document, dict) or document.get("schema_version") != 1:
+    if not isinstance(document, dict) or document.get("schema_version") != 2:
         return False
     if document.get("pixel_format") != "yuva420p":
+        return False
+    if document.get("view_size") != [2048, 2048] or document.get("view_scale") != 2:
+        return False
+    if document.get("crf") != 4:
         return False
     if document.get("id") != path.parent.name or not document["id"].isdigit():
         return False
     if not isinstance(document.get("source"), dict):
         return False
     tracks = document.get("tracks")
-    if not isinstance(tracks, dict):
+    if not isinstance(tracks, dict) or set(tracks) != {"field"}:
         return False
-    for track_name, filename in (("cutin", "cutin.webm"), ("field", "field.webm")):
-        track = tracks.get(track_name)
-        if not isinstance(track, dict) or track.get("file") != filename:
-            return False
-        file = path.parent / filename
-        if not file.is_file() or file.stat().st_size == 0:
-            return False
-    return True
+    track = tracks["field"]
+    if not isinstance(track, dict) or track.get("file") != "field.webm":
+        return False
+    file = path.parent / "field.webm"
+    return file.is_file() and file.stat().st_size > 0
 
 
 def _replace_directory(temporary: Path, destination: Path) -> None:
@@ -278,32 +286,27 @@ def export_source(
         if candidate["signature"] == source.candidate
     )
     skel, atlas, _ = session._candidate_bundle()
-    cutin, field = select_tracks(_query_animations(session.viewer, skel, environment))
+    field = select_field_track(_query_animations(session.viewer, skel, environment))
     temporary = destination.with_name(f".{destination.name}.tmp")
     if temporary.exists():
         shutil.rmtree(temporary)
     try:
-        _export_webm(session.viewer, skel, atlas, cutin, temporary / "cutin.webm", environment)
         _export_webm(session.viewer, skel, atlas, field, temporary / "field.webm", environment)
         document = {
-            "schema_version": 1,
+            "schema_version": 2,
             "pixel_format": "yuva420p",
+            "view_size": [2048, 2048],
+            "view_scale": 2,
+            "crf": 4,
             "id": source.resource_id,
             "source": source.to_dict(),
             "tracks": {
-                "cutin": {
-                    "name": cutin,
-                    "file": "cutin.webm",
-                    "loop": False,
-                    "fps": 30,
-                    "source_rect": [0, 0, 1024, 1024],
-                },
                 "field": {
                     "name": field,
                     "file": "field.webm",
                     "loop": True,
                     "fps": 30,
-                    "source_rect": [0, 0, 1024, 1024],
+                    "source_rect": [0, 0, 2048, 2048],
                     "target": "art_window",
                     "fit": "cover",
                 },
@@ -346,14 +349,14 @@ def write_player_files(sources: list[AnimationSource], output_root: Path) -> Non
     if not isinstance(mapping, dict):
         mapping = {}
     for source in sources:
-        mapping.setdefault(source.resource_id, {
-            "cutin": {"kind": "card", "id": None},
+        entry = mapping.setdefault(source.resource_id, {
             "field": {"kind": "shikigami", "id": None},
             "card_art": {"kind": "card", "id": None},
         })
+        if isinstance(entry, dict):
+            entry.pop("cutin", None)
     store.write_json("id-map.json", mapping)
-    if not (output_root / "index.html").exists():
-        store.write_bytes("index.html", _player_html().encode("utf-8"))
+    store.write_bytes("index.html", _player_html().encode("utf-8"))
 
 
 def _player_html() -> str:
@@ -361,10 +364,10 @@ def _player_html() -> str:
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>BWPro 动画预览</title><style>
 body{font-family:system-ui,"Microsoft YaHei",sans-serif;background:#10151d;color:#e9edf3;margin:24px}main{max-width:1200px;margin:auto}section{background:#1c2633;border-radius:10px;padding:14px;margin:14px 0}button{margin:6px 6px 6px 0;padding:7px 14px}video{display:block;width:min(100%,720px);max-height:75vh;background:#000;margin-top:10px}small{color:#aab6c5}code{color:#9fd3ff}
-</style></head><body><main><h1>BWPro 动画预览</h1><p>点击 Cut-in 或在场播放。所有资源 ID 与 BWPro ID 的映射请编辑 <code>id-map.json</code>。</p><div id="player"></div><video id="video" controls playsinline preload="none"></video><script src="animations.js"></script><script>
+</style></head><body><main><h1>BWPro 动画预览</h1><p>点击“在场”播放。所有资源 ID 与 BWPro ID 的映射请编辑 <code>id-map.json</code>。</p><div id="player"></div><video id="video" controls playsinline preload="none"></video><script src="animations.js"></script><script>
 const root=document.getElementById('player'),video=document.getElementById('video');
-function play(id,kind){video.src=`${id}/${kind}.webm`;video.loop=kind==='field';video.play();}
-for(const item of animations){const section=document.createElement('section');section.innerHTML=`<strong>${item.id}</strong> <small>${item.source.archive} · ${item.source.atlas}</small><br><button>Cut-in</button><button>在场</button>`;const buttons=section.querySelectorAll('button');buttons[0].onclick=()=>play(item.id,'cutin');buttons[1].onclick=()=>play(item.id,'field');root.appendChild(section);}
+function play(id){video.src=`${id}/field.webm`;video.loop=true;video.play();}
+for(const item of animations){const section=document.createElement('section');section.innerHTML=`<strong>${item.id}</strong> <small>${item.source.archive} · ${item.source.atlas}</small><br><button>在场</button>`;section.querySelector('button').onclick=()=>play(item.id);root.appendChild(section);}
 </script></main></body></html>"""
 
 

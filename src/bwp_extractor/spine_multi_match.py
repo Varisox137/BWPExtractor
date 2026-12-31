@@ -7,7 +7,7 @@ import re
 from PIL import Image, ImageChops, ImageDraw
 
 from bwp_extractor.output import OutputStore
-from bwp_extractor.spine import parse_atlas, parse_atlas_pages, safe_atlas_page
+from bwp_extractor.spine import parse_atlas, safe_atlas_page
 
 
 @dataclass(frozen=True)
@@ -76,7 +76,11 @@ def parse_multi_atlas_geometry(data: bytes) -> MultiAtlasGeometry:
     try:
         text = data.decode("utf-8")
         lines = text.splitlines()
-        pages = parse_atlas_pages(data)
+        pages = [
+            line for index, line in enumerate(lines[:-1])
+            if re.fullmatch(r"[^\r\n:]+\.(?:png|jpg|jpeg)", line)
+            and lines[index + 1].startswith("size:")
+        ]
         regions = parse_atlas(data).regions
         if len(pages) != 1 or not regions:
             raise error
@@ -113,6 +117,8 @@ def parse_multi_atlas_geometry(data: bytes) -> MultiAtlasGeometry:
             start = region_index + 1
         return MultiAtlasGeometry(str(safe_atlas_page(pages[0])), page_size, tuple(parsed))
     except (StopIteration, KeyError, ValueError, IndexError) as exc:
+        if str(exc).startswith("Unsafe atlas page"):
+            raise
         raise error from exc
 
 
