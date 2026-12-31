@@ -5,7 +5,7 @@
 ## 统计与分类说明
 
 - 当前所有 NPK 批次的 `saved + exact` 共 **1057 个**去重数字资源 ID。
-- 已映射原版 ID 的式神资源 **1019 个**；未映射或特殊资源 **38 个**。
+- 已映射原版 ID 的式神资源 **1020 个**；未映射或特殊资源 **37 个**。
 - 分类均为根据匹配流程和数字后缀作出的推测：`01` 常规异画、`99` 涂鸦异画；单图多为觉醒 cut-in，多部件多为立绘、形态或异画。`exact/saved` 只表示匹配已确认，不代表分类已确认。
 - 表格按 `id_mapping.md` 中版本包及 BWPro 两位 ID 的顺序排列。
 
@@ -13,6 +13,7 @@
 
 | 版本包 | BWPro ID | 式神 | 原版 ID | 动画数字名（推测分类） |
 | --- | --- | --- | ---: | --- |
+| 新手 | 000-02 | 天邪鬼团伙 | 323 | `32300`（立绘·multi） |
 | 经典 | 001-01 | 白狼 | 110 | `11000`（立绘·multi）<br>`11004`（形态/异画·multi）<br>`11005`（形态/异画·multi/single）<br>`1100401`（常规异画（01）·multi） |
 | 经典 | 001-02 | 兵俑 | 103 | `10300`（立绘·multi）<br>`10302`（形态/异画·multi）<br>`10305`（形态/异画·multi）<br>`10306`（形态/异画·multi）<br>`10307`（形态/异画·multi） |
 | 经典 | 001-03 | 茨木童子 | 111 | `11100`（立绘·multi）<br>`11104`（形态/异画·multi）<br>`11108`（形态/异画·multi）<br>`1110001`（常规异画（01）·multi）<br>`1110401`（常规异画（01）·multi） |
@@ -295,7 +296,6 @@
 | `0009` | 通用/特殊资源 | saved | spine-multi-match-spine/23546dab | 是 |
 | `0010` | 通用/特殊资源 | saved | spine-multi-match-spine/08b57704 | 是 |
 | `0013` | 通用/特殊资源 | saved | spine-multi-match-spine/16dc8dd8 | 是 |
-| `32300` | 立绘·multi | saved | spine-multi-match-spine/7926d68b | 是 |
 | `66800` | 立绘·multi | saved | spine-multi-match-spine/5fbb9772 | 是 |
 | `66804` | 形态/异画·multi/single | exact | spine-batch-hero3/9b625783<br>spine-multi-match-hero3/9b625783 | 否 |
 | `66805` | 形态/异画·multi | saved | spine-multi-match-hero3/e7a976d5 | 是 |
