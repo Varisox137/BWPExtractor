@@ -182,6 +182,10 @@ def select_field_track(names: list[str]) -> str:
     return next((name for name in ("battlestand", "idle1") if name in names), names[0])
 
 
+def is_loop_track(name: str) -> bool:
+    return name in {"battlestand", "idle1", "deck_idle", "idle"}
+
+
 def _subprocess_env() -> dict:
     env = os.environ.copy()
     tool_dir = Path("output/.tools/ffmpeg")
@@ -304,7 +308,7 @@ def export_source(
                 "field": {
                     "name": field,
                     "file": "field.webm",
-                    "loop": True,
+                    "loop": is_loop_track(field),
                     "fps": 30,
                     "source_rect": [0, 0, 2048, 2048],
                     "target": "art_window",
@@ -320,6 +324,19 @@ def export_source(
     return "exported"
 
 
+def _update_loop_metadata(path: Path) -> None:
+    document = _read_json(path, None)
+    if not isinstance(document, dict):
+        return
+    track = document.get("tracks", {}).get("field")
+    if not isinstance(track, dict) or not track.get("name"):
+        return
+    loop = is_loop_track(track["name"])
+    if track.get("loop") != loop:
+        track["loop"] = loop
+        OutputStore(path.parent).write_json(path.name, document)
+
+
 def write_player_files(sources: list[AnimationSource], output_root: Path) -> None:
     store = OutputStore(output_root)
     existing = _read_json(output_root / "animations.json", [])
@@ -332,10 +349,12 @@ def write_player_files(sources: list[AnimationSource], output_root: Path) -> Non
             if not isinstance(resource_id, str) or not resource_id:
                 continue
             manifest = output_root / resource_id / "animation.json"
+            _update_loop_metadata(manifest)
             if _manifest_complete(manifest):
                 by_id[resource_id] = _read_json(manifest, None)
     for source in sources:
         document = _read_json(output_root / source.resource_id / "animation.json", None)
+        _update_loop_metadata(output_root / source.resource_id / "animation.json")
         if _manifest_complete(output_root / source.resource_id / "animation.json"):
             by_id[source.resource_id] = document
     documents = [by_id[key] for key in sorted(by_id)]
@@ -366,8 +385,8 @@ def _player_html() -> str:
 body{font-family:system-ui,"Microsoft YaHei",sans-serif;background:#10151d;color:#e9edf3;margin:24px}main{max-width:1200px;margin:auto}section{background:#1c2633;border-radius:10px;padding:14px;margin:14px 0}button{margin:6px 6px 6px 0;padding:7px 14px}video{display:block;width:min(100%,720px);max-height:75vh;background:#000;margin-top:10px}small{color:#aab6c5}code{color:#9fd3ff}
 </style></head><body><main><h1>BWPro 动画预览</h1><p>点击“在场”播放。所有资源 ID 与 BWPro ID 的映射请编辑 <code>id-map.json</code>。</p><div id="player"></div><video id="video" controls playsinline preload="none"></video><script src="animations.js"></script><script>
 const root=document.getElementById('player'),video=document.getElementById('video');
-function play(id){video.src=`${id}/field.webm`;video.loop=true;video.play();}
-for(const item of animations){const section=document.createElement('section');section.innerHTML=`<strong>${item.id}</strong> <small>${item.source.archive} · ${item.source.atlas}</small><br><button>在场</button>`;section.querySelector('button').onclick=()=>play(item.id);root.appendChild(section);}
+function play(item){video.src=`${item.id}/field.webm`;video.loop=!!item.tracks.field.loop;video.play();}
+for(const item of animations){const section=document.createElement('section');section.innerHTML=`<strong>${item.id}</strong> <small>${item.source.archive} · ${item.source.atlas}</small><br><button>在场</button>`;section.querySelector('button').onclick=()=>play(item);root.appendChild(section);}
 </script></main></body></html>"""
 
 
