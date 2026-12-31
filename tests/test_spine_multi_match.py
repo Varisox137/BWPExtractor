@@ -65,6 +65,21 @@ def test_parse_multi_atlas_geometry_reads_rotation_and_trim():
     assert geometry.regions[1].rotate is True
 
 
+def test_single_region_atlas_uses_multi_candidate_scoring(tmp_path: Path):
+    geometry = parse_multi_atlas_geometry(make_multi_atlas(
+        regions="only\n  rotate: false\n  xy: 2, 2\n  size: 4, 4\n  orig: 4, 4\n  offset: 0, 0\n"
+    ))
+
+    assert geometry.page_size == (8, 8)
+    assert len(geometry.regions) == 1
+    assert geometry.regions[0].packed_rect == (2, 2, 6, 6)
+    result = score_multi_candidate(write_geometry_image(tmp_path / "single.png", geometry), geometry)
+    assert result.missing_regions == 0
+    assert result.matched_regions == 1
+    assert result.region_error == 0
+    assert result.outside_alpha == 0
+
+
 def test_score_multi_candidate_uses_packed_rotation_and_outside_alpha(tmp_path: Path):
     geometry = parse_multi_atlas_geometry(make_multi_atlas())
     correct = write_geometry_image(tmp_path / "correct.png", geometry)
@@ -108,7 +123,7 @@ def test_score_multi_candidate_rejects_wrong_page_size(tmp_path: Path):
 
 
 @pytest.mark.parametrize("regions", [
-    "only\n  rotate: false\n  xy: 0, 0\n  size: 4, 4\n  orig: 4, 4\n  offset: 0, 0\n",
+    "",
     "a\n  rotate: false\n  size: 4, 4\n  orig: 4, 4\n  offset: 0, 0\n"
     "b\n  rotate: false\n  xy: 4, 0\n  size: 4, 4\n  orig: 4, 4\n  offset: 0, 0\n",
 ])
@@ -184,10 +199,10 @@ def test_multi_batch_continues_errors_and_explicit_atlas_bypasses_limit(tmp_path
     summary = SpineMultiBatch(extract, output).run()
 
     assert summary["counts"] == {
-        "exact": 1, "needs_review": 0, "unmatched": 0,
-        "unsupported": 1, "skipped": 1, "error": 1,
+        "exact": 1, "needs_review": 1, "unmatched": 0,
+        "unsupported": 0, "skipped": 1, "error": 1,
     }
-    assert summary["eligible"] == 1
+    assert summary["eligible"] == 2
     assert (output / "reports/summary.json").is_file()
     assert not (output / "manifest/names.json").exists()
 
