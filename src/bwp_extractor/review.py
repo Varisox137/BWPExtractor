@@ -42,7 +42,7 @@ class ReviewSession:
         self.archive = self._load_summary()["archive"]
         self.items = self._load_items()
         self.progress = self._load_progress()
-        self.used_candidates = self._load_used_candidates()
+        self.used_candidates, self.saved_atlases = self._load_saved_usage()
         self.filter = "needs_review"
         self.query = ""
         self.index = 0
@@ -102,11 +102,12 @@ class ReviewSession:
             raise ValueError("Invalid review progress")
         return progress
 
-    def _load_used_candidates(self) -> set[str]:
+    def _load_saved_usage(self) -> tuple[set[str], set[str]]:
         batches = {self.batch}
         for pattern in ("spine-batch-*", "spine-multi-match-*"):
             batches.update(self.batch.parent.glob(pattern))
         used = set()
+        saved_atlases = set()
         for batch in batches:
             summary_path = batch / "reports/summary.json"
             progress_path = batch / "reports/review-progress.json"
@@ -116,10 +117,10 @@ class ReviewSession:
             if summary.get("archive") != self.archive:
                 continue
             progress = json.loads(progress_path.read_text(encoding="utf-8"))
-            used.update(
-                selection["selected"] for selection in progress.get("selections", {}).values()
-            )
-        return used
+            selections = progress.get("selections", {})
+            saved_atlases.update(selections)
+            used.update(selection["selected"] for selection in selections.values())
+        return used, saved_atlases
 
     @property
     def filtered_items(self) -> list[dict]:
@@ -129,7 +130,7 @@ class ReviewSession:
             if (
                 (self.filter == "saved" and item["atlas"] in self.progress["selections"])
                 or (self.filter == "needs_review" and item["status"] == "needs_review"
-                    and item["atlas"] not in self.progress["selections"])
+                    and item["atlas"] not in self.saved_atlases)
                 or (self.filter not in {"saved", "needs_review"}
                     and (self.filter == "all" or item["status"] == self.filter))
             )
@@ -217,6 +218,7 @@ class ReviewSession:
         }
         self.store.write_json("reports/review-progress.json", self.progress)
         self.used_candidates.add(selected)
+        self.saved_atlases.add(atlas)
         self.restore_candidate()
 
     def next_unreviewed(self) -> None:

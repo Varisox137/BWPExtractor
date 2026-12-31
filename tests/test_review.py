@@ -69,6 +69,7 @@ def test_review_session_save_resume_and_navigation(tmp_path: Path):
     session.candidate_index = 1
 
     session.save_selection()
+    assert session.filtered_items == []
     session.set_filter("all")
     session.next_unreviewed()
 
@@ -135,10 +136,10 @@ def test_review_needs_review_excludes_only_saved_from_same_archive(tmp_path: Pat
     }), encoding="utf-8")
     (same / "reports/review-progress.json").write_text(json.dumps({
         "archive": "sample.npk",
-        "selections": {"eeeeeeee": {"selected": "dddddddd", "selected_index": 0}},
+        "selections": {"aaaaaaaa": {"selected": "dddddddd", "selected_index": 0}},
     }), encoding="utf-8")
     session = ReviewSession(batch, resources)
-    assert [candidate["signature"] for candidate in session.visible_candidates] == ["cccccccc"]
+    assert session.filtered_items == []
     session.set_filter("all")
     assert [candidate["signature"] for candidate in session.visible_candidates] == [
         "dddddddd", "cccccccc",
