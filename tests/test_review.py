@@ -122,6 +122,38 @@ def test_review_needs_review_excludes_global_exact_and_saved(tmp_path: Path):
     ]
 
 
+def test_review_items_use_natural_page_order(tmp_path: Path):
+    batch, resources = make_review_batch(tmp_path)
+    summary_path = batch / "reports/summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    pages = {
+        "aaaaaaaa": "tree_10.png",
+        "bbbbbbbb": "tree_2.png",
+        "cccccccc": "alpha.png",
+        "dddddddd": "Beta.png",
+        "00000000": "tree_2.png",
+    }
+    for atlas, page in pages.items():
+        report_path = batch / atlas / "reports/spine-image-match.json"
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps({
+            "archive": "sample.npk", "page": page, "selected": None, "candidates": [],
+        }), encoding="utf-8")
+        if atlas not in {"aaaaaaaa", "bbbbbbbb"}:
+            summary["pairs"].append({
+                "atlas": atlas, "status": "needs_review", "selected": None,
+                "skeleton": "skel", "error": None,
+            })
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    session = ReviewSession(batch, resources)
+
+    session.set_filter("all")
+
+    assert [item["atlas"] for item in session.filtered_items] == [
+        "cccccccc", "dddddddd", "00000000", "bbbbbbbb", "aaaaaaaa",
+    ]
+
+
 def test_review_preview_and_shared_statistics(tmp_path: Path, monkeypatch):
     batch, resources = make_review_batch(tmp_path)
     calls = []
@@ -315,6 +347,7 @@ def test_review_resume_skips_saved_and_restores_next_unreviewed(tmp_path: Path):
     report_dir = batch / "dddddddd/reports"
     report_dir.mkdir(parents=True)
     report = json.loads((batch / "aaaaaaaa/reports/spine-image-match.json").read_text(encoding="utf-8"))
+    report["page"] = "page-dddddddd.png"
     (report_dir / "spine-image-match.json").write_text(json.dumps(report), encoding="utf-8")
     session = ReviewSession(batch, resources)
     session.set_filter("all")

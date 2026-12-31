@@ -3,6 +3,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -11,6 +12,13 @@ from PIL import Image
 from bwp_extractor.alpha import normalize_straight_alpha
 from bwp_extractor.output import OutputStore
 from bwp_extractor.spine import build_spine_bundle, recovered_label
+
+
+def _natural_name_key(value: str) -> tuple:
+    return tuple(
+        (0, int(part)) if part.isdigit() else (1, part.casefold())
+        for part in re.split(r"(\d+)", value)
+    )
 
 
 class ReviewSession:
@@ -118,7 +126,7 @@ class ReviewSession:
     @property
     def filtered_items(self) -> list[dict]:
         query = self.query.casefold()
-        return [
+        items = [
             item for item in self.items
             if (
                 (self.filter == "saved" and item["atlas"] in self.progress["selections"])
@@ -130,6 +138,8 @@ class ReviewSession:
             and (not query or query in item["atlas"].casefold()
                  or query in item.get("page", "").casefold())
         ]
+        items.sort(key=lambda item: (_natural_name_key(item.get("page", "")), item["atlas"]))
+        return items
 
     @property
     def current(self) -> dict:
