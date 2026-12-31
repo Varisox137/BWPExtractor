@@ -74,13 +74,13 @@ def test_review_session_save_resume_and_navigation(tmp_path: Path):
 
     assert root_names.read_bytes() == b'{"cccccccc": "algorithm-exact.png"}'
     atlas_names = json.loads((batch / "aaaaaaaa/manifest/names.json").read_text(encoding="utf-8"))
-    assert atlas_names == {"dddddddd": "page-aaaaaaaa.png"}
+    assert atlas_names == {"cccccccc": "page-aaaaaaaa.png"}
     assert session.selected_atlas == "bbbbbbbb"
     resumed = ReviewSession(batch, resources)
     assert resumed.filtered_items == []
     resumed.set_filter("saved")
     assert resumed.selected_atlas == "aaaaaaaa"
-    assert resumed.selected_candidate == "dddddddd"
+    assert resumed.selected_candidate == "cccccccc"
     resumed.set_filter("all")
     resumed.move_atlas(1)
     assert resumed.selected_atlas == "bbbbbbbb"
@@ -92,6 +92,15 @@ def test_review_session_save_resume_and_navigation(tmp_path: Path):
 
 def test_review_saved_restores_selected_signature_after_filtering(tmp_path: Path):
     batch, resources = make_review_batch(tmp_path)
+    other = tmp_path / "spine-batch-same"
+    (other / "reports").mkdir(parents=True)
+    (other / "reports/summary.json").write_text(json.dumps({
+        "archive": "sample.npk", "pairs": [],
+    }), encoding="utf-8")
+    (other / "reports/review-progress.json").write_text(json.dumps({
+        "archive": "sample.npk",
+        "selections": {"eeeeeeee": {"selected": "cccccccc", "selected_index": 0}},
+    }), encoding="utf-8")
     session = ReviewSession(batch, resources)
     session.current["candidates"].reverse()
 
@@ -102,7 +111,7 @@ def test_review_saved_restores_selected_signature_after_filtering(tmp_path: Path
     assert session.selected_candidate == "dddddddd"
 
 
-def test_review_needs_review_excludes_global_exact_and_saved(tmp_path: Path):
+def test_review_needs_review_excludes_only_saved_from_same_archive(tmp_path: Path):
     batch, resources = make_review_batch(tmp_path)
     other = tmp_path / "spine-batch-other"
     (other / "reports").mkdir(parents=True)
@@ -115,7 +124,21 @@ def test_review_needs_review_excludes_global_exact_and_saved(tmp_path: Path):
     }), encoding="utf-8")
     session = ReviewSession(batch, resources)
 
-    assert session.visible_candidates == []
+    assert [candidate["signature"] for candidate in session.visible_candidates] == [
+        "dddddddd", "cccccccc",
+    ]
+
+    same = tmp_path / "spine-batch-same"
+    (same / "reports").mkdir(parents=True)
+    (same / "reports/summary.json").write_text(json.dumps({
+        "archive": "sample.npk", "pairs": [],
+    }), encoding="utf-8")
+    (same / "reports/review-progress.json").write_text(json.dumps({
+        "archive": "sample.npk",
+        "selections": {"eeeeeeee": {"selected": "dddddddd", "selected_index": 0}},
+    }), encoding="utf-8")
+    session = ReviewSession(batch, resources)
+    assert [candidate["signature"] for candidate in session.visible_candidates] == ["cccccccc"]
     session.set_filter("all")
     assert [candidate["signature"] for candidate in session.visible_candidates] == [
         "dddddddd", "cccccccc",

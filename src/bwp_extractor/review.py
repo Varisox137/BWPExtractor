@@ -109,18 +109,16 @@ class ReviewSession:
         used = set()
         for batch in batches:
             summary_path = batch / "reports/summary.json"
-            if summary_path.is_file():
-                summary = json.loads(summary_path.read_text(encoding="utf-8"))
-                used.update(
-                    pair["selected"] for pair in summary.get("pairs", [])
-                    if pair.get("status") == "exact" and pair.get("selected")
-                )
             progress_path = batch / "reports/review-progress.json"
-            if progress_path.is_file():
-                progress = json.loads(progress_path.read_text(encoding="utf-8"))
-                used.update(
-                    selection["selected"] for selection in progress.get("selections", {}).values()
-                )
+            if not summary_path.is_file() or not progress_path.is_file():
+                continue
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            if summary.get("archive") != self.archive:
+                continue
+            progress = json.loads(progress_path.read_text(encoding="utf-8"))
+            used.update(
+                selection["selected"] for selection in progress.get("selections", {}).values()
+            )
         return used
 
     @property
