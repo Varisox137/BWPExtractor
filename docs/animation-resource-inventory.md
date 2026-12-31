@@ -5,7 +5,7 @@
 ## 统计与分类说明
 
 - 当前所有 NPK 批次的 `saved + exact` 共 **1057 个**去重数字资源 ID。
-- 已映射原版 ID 的式神资源 **1020 个**；未映射或特殊资源 **37 个**。
+- 已映射原版 ID 的式神资源 **1046 个**；未映射或特殊资源 **11 个**。
 - 分类均为根据匹配流程和数字后缀作出的推测：`01` 常规异画、`99` 涂鸦异画；单图多为觉醒 cut-in，多部件多为立绘、形态或异画。`exact/saved` 只表示匹配已确认，不代表分类已确认。
 - 表格按 `id_mapping.md` 中版本包及 BWPro 两位 ID 的顺序排列。
 
@@ -231,6 +231,13 @@
 | 花札祈梦 | 024-05 | 凤凰火·净羽 | 665 | `66500`（立绘·multi）<br>`66505`（形态/异画·multi/single）<br>`66507`（形态/异画·multi）<br>`6650001`（常规异画（01）·multi） |
 | 花札祈梦 | 024-06 | 因幡辉夜姬 | 666 | `66600`（立绘·multi）<br>`66604`（形态/异画·multi）<br>`66605`（单图，可能是觉醒 cut-in）<br>`66608`（形态/异画·multi） |
 | 花札祈梦 | 024-07 | 待宵姑获鸟 | 667 | `66700`（立绘·multi）<br>`66704`（单图，可能是觉醒 cut-in）<br>`66706`（形态/异画·multi） |
+| 命运抉择 | 025-01 | 罗睺 | 668 | `66800`（立绘·multi）<br>`66804`（形态/异画·multi/single）<br>`66805`（形态/异画·multi） |
+| 命运抉择 | 025-02 | 白泽·缘起 | 669 | `66900`（立绘·multi）<br>`66901`（形态/异画·multi/single）<br>`66905`（形态/异画·multi） |
+| 命运抉择 | 025-03 | 神启荒 | 670 | `67000`（立绘·multi）<br>`67004`（形态/异画·multi/single）<br>`67006`（形态/异画·multi）<br>`67007`（形态/异画·multi） |
+| 命运抉择 | 025-04 | 卑弥呼 | 671 | `67100`（立绘·multi）<br>`67104`（形态/异画·multi/single）<br>`67105`（形态/异画·multi） |
+| 命运抉择 | 025-05 | 时曜泷夜叉姬 | 672 | `67200`（立绘·multi）<br>`67203`（形态/异画·multi）<br>`67207`（形态/异画·multi）<br>`67208`（形态/异画·multi/single） |
+| 命运抉择 | 025-06 | 御怨般若 | 673 | `67300`（立绘·multi）<br>`67304`（形态/异画·multi）<br>`67307`（形态/异画·multi/single） |
+| 命运抉择 | 025-07 | 璇 | 674 | `67400`（立绘·multi）<br>`67404`（形态/异画·multi）<br>`67405`（形态/异画·multi/single）<br>`674041`（衍生资源·multi）<br>`674042`（衍生资源·multi）<br>`674043`（衍生资源·multi） |
 
 ## 推测尚未完成觉醒 cut-in 的式神
 
@@ -296,32 +303,6 @@
 | `0009` | 通用/特殊资源 | saved | spine-multi-match-spine/23546dab | 是 |
 | `0010` | 通用/特殊资源 | saved | spine-multi-match-spine/08b57704 | 是 |
 | `0013` | 通用/特殊资源 | saved | spine-multi-match-spine/16dc8dd8 | 是 |
-| `66800` | 立绘·multi | saved | spine-multi-match-spine/5fbb9772 | 是 |
-| `66804` | 形态/异画·multi/single | exact | spine-batch-hero3/9b625783<br>spine-multi-match-hero3/9b625783 | 否 |
-| `66805` | 形态/异画·multi | saved | spine-multi-match-hero3/e7a976d5 | 是 |
-| `66900` | 立绘·multi | saved | spine-multi-match-spine/af0464d2 | 是 |
-| `66901` | 形态/异画·multi/single | exact | spine-batch-hero3/a341b05f<br>spine-multi-match-hero3/a341b05f | 否 |
-| `66905` | 形态/异画·multi | saved | spine-multi-match-hero3/26f3e1be | 是 |
-| `67000` | 立绘·multi | saved | spine-multi-match-spine/191fc39b | 是 |
-| `67004` | 形态/异画·multi/single | exact | spine-batch-hero3/e7a5b8d8<br>spine-multi-match-hero3/e7a5b8d8 | 否 |
-| `67006` | 形态/异画·multi | saved | spine-multi-match-hero3/d76b340e | 是 |
-| `67007` | 形态/异画·multi | saved | spine-multi-match-hero3/e1945094 | 是 |
-| `67100` | 立绘·multi | saved | spine-multi-match-spine/c9268b2d | 是 |
-| `67104` | 形态/异画·multi/single | exact | spine-batch-hero3/3e97d794<br>spine-multi-match-hero3/3e97d794 | 否 |
-| `67105` | 形态/异画·multi | saved | spine-multi-match-hero3/e8716d1f | 是 |
-| `67200` | 立绘·multi | saved | spine-multi-match-spine/87d10663 | 是 |
-| `67203` | 形态/异画·multi | saved | spine-multi-match-hero3/652d4941 | 是 |
-| `67207` | 形态/异画·multi | saved | spine-multi-match-hero3/56746dd4 | 是 |
-| `67208` | 形态/异画·multi/single | exact | spine-batch-hero3/5e5dcf36<br>spine-multi-match-hero3/5e5dcf36 | 否 |
-| `67300` | 立绘·multi | saved | spine-multi-match-spine/3413f528 | 是 |
-| `67304` | 形态/异画·multi | saved | spine-multi-match-hero3/b5731e41 | 是 |
-| `67307` | 形态/异画·multi/single | exact | spine-batch-hero3/f69a5948<br>spine-multi-match-hero3/f69a5948 | 否 |
-| `67400` | 立绘·multi | saved | spine-multi-match-spine/86bb7c4e | 是 |
-| `67404` | 形态/异画·multi | saved | spine-multi-match-hero3/d12de110 | 是 |
-| `67405` | 形态/异画·multi/single | exact | spine-batch-hero3/297745c7<br>spine-multi-match-hero3/297745c7 | 否 |
-| `674041` | 衍生资源·multi | saved | spine-multi-match-hero3/7706e70c | 是 |
-| `674042` | 衍生资源·multi | saved | spine-multi-match-hero3/62acc1b9 | 是 |
-| `674043` | 衍生资源·multi | saved | spine-multi-match-hero3/c29cbf21 | 是 |
 
 ## 映射表中原版 ID 未知的式神
 
@@ -331,10 +312,3 @@
 | --- | --- | --- |
 | 新手 | 000-01 | 纸人武士 |
 | 新手 | 000-02 | 天邪鬼团伙 |
-| 命运抉择 | 025-01 | 罗睺 |
-| 命运抉择 | 025-02 | 白泽·缘起 |
-| 命运抉择 | 025-03 | 神启荒 |
-| 命运抉择 | 025-04 | 卑弥呼 |
-| 命运抉择 | 025-05 | 时曜泷夜叉姬 |
-| 命运抉择 | 025-06 | 御怨般若 |
-| 命运抉择 | 025-07 | 璇 |
