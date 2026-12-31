@@ -14,6 +14,11 @@ from bwp_extractor.review import ReviewSession
 
 
 BATCHES = (
+    "spine-batch-main",
+    "spine-batch-hero1",
+    "spine-batch-hero2",
+    "spine-batch-hero3",
+    "spine-batch-scenerio",
     "spine-multi-match-spine",
     "spine-multi-match-hero1",
     "spine-multi-match-hero2",
@@ -21,6 +26,11 @@ BATCHES = (
     "spine-multi-match-scenerio",
 )
 RESOURCE_ROOTS = {
+    "spine-batch-main": "animation-spine_20261222_134859",
+    "spine-batch-hero1": "animation-spine-hero1_20261222_041656",
+    "spine-batch-hero2": "animation-spine-hero2_20261222_041926",
+    "spine-batch-hero3": "animation-spine-hero3_20261222_042354",
+    "spine-batch-scenerio": "animation-scenerio_20261222_140144",
     "spine-multi-match-spine": "animation-spine_20261222_134859",
     "spine-multi-match-hero1": "animation-spine-hero1_20261222_041656",
     "spine-multi-match-hero2": "animation-spine-hero2_20261222_041926",
@@ -74,12 +84,29 @@ def _read_json(path: Path, default):
         return default
 
 
+def _match_report(batch: Path, atlas: str) -> dict:
+    single = batch / atlas / "reports/spine-image-match.json"
+    if single.is_file():
+        return _read_json(single, {})
+    return _read_json(batch / atlas / "reports/spine-multi-match.json", {})
+
+
 def collect_animation_sources(output_root: Path) -> SourceCollection:
     selected = []
     duplicates = []
     non_numeric = []
     skipped = []
     seen = set()
+
+    def append(source: AnimationSource) -> None:
+        if not source.resource_id.isdigit():
+            non_numeric.append(source)
+        elif source.resource_id in seen:
+            duplicates.append(source)
+        else:
+            seen.add(source.resource_id)
+            selected.append(source)
+
     for source_status in ("saved", "exact"):
         for batch_name in BATCHES:
             batch = output_root / batch_name
@@ -92,7 +119,7 @@ def collect_animation_sources(output_root: Path) -> SourceCollection:
                         skipped.append({"atlas": atlas, "reason": "saved manifest missing", "candidate": candidate})
                         continue
                     page = Path(names[candidate]).name
-                    report = _read_json(batch / atlas / "reports/spine-multi-match.json", {})
+                    report = _match_report(batch, atlas)
                     source = AnimationSource(
                         batch,
                         report.get("archive", batch.name),
@@ -108,13 +135,7 @@ def collect_animation_sources(output_root: Path) -> SourceCollection:
                         page,
                         "saved",
                     )
-                    if not source.resource_id.isdigit():
-                        non_numeric.append(source)
-                    elif source.resource_id in seen:
-                        duplicates.append(source)
-                    else:
-                        seen.add(source.resource_id)
-                        selected.append(source)
+                    append(source)
             else:
                 summary = _read_json(batch / "reports/summary.json", {"pairs": []})
                 root_names = _read_json(batch / "manifest/names.json", {})
@@ -122,7 +143,7 @@ def collect_animation_sources(output_root: Path) -> SourceCollection:
                     if pair.get("status") != "exact":
                         continue
                     atlas = pair["atlas"]
-                    report = _read_json(batch / atlas / "reports/spine-multi-match.json", {})
+                    report = _match_report(batch, atlas)
                     candidate = pair.get("selected")
                     if candidate is None:
                         candidate = next((
@@ -142,13 +163,7 @@ def collect_animation_sources(output_root: Path) -> SourceCollection:
                         report.get("page", root_names.get(candidate, "")),
                         "exact",
                     )
-                    if not source.resource_id.isdigit():
-                        non_numeric.append(source)
-                    elif source.resource_id in seen:
-                        duplicates.append(source)
-                    else:
-                        seen.add(source.resource_id)
-                        selected.append(source)
+                    append(source)
     return SourceCollection(tuple(selected), tuple(duplicates), tuple(non_numeric), tuple(skipped))
 
 

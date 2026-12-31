@@ -60,11 +60,31 @@ def test_collect_saved_exact_duplicates_and_non_numeric(tmp_path: Path):
     }), encoding="utf-8")
     (earlier / "manifest").mkdir(parents=True)
     (earlier / "manifest/names.json").write_text('{"ffffffff": "28105.png"}', encoding="utf-8")
+    single = root / "spine-batch-hero1"
+    (single / "reports").mkdir(parents=True)
+    (single / "reports/summary.json").write_text(json.dumps({
+        "archive": "spine_hero1.npk",
+        "pairs": [{"atlas": "99999999", "skeleton": "single-exact-skel", "status": "exact", "selected": "77777777"}],
+    }), encoding="utf-8")
+    (single / "reports/review-progress.json").write_text(json.dumps({
+        "selections": {"88888888": {"selected": "66666666", "selected_index": 0}},
+    }), encoding="utf-8")
+    for atlas, selected, page, skeleton in (
+        ("99999999", "77777777", "18909.png", "single-exact-skel"),
+        ("88888888", "66666666", "18910.png", "single-saved-skel"),
+    ):
+        (single / atlas / "reports").mkdir(parents=True)
+        (single / atlas / "reports/spine-image-match.json").write_text(json.dumps({
+            "archive": "spine_hero1.npk", "skeleton": skeleton, "selected": selected, "page": page,
+        }), encoding="utf-8")
+        (single / atlas / "manifest").mkdir()
+        (single / atlas / "manifest/names.json").write_text(json.dumps({selected: page}), encoding="utf-8")
 
     collection = collect_animation_sources(root)
 
-    assert [source.atlas for source in collection.sources] == ["aaaaaaaa"]
-    source = collection.sources[0]
+    assert [source.atlas for source in collection.sources] == ["88888888", "aaaaaaaa", "99999999"]
+    source = next(source for source in collection.sources if source.atlas == "aaaaaaaa")
+    assert {source.resource_id for source in collection.sources} == {"18909", "18910", "28105"}
     assert source.candidate == "cccccccc"
     assert source.candidate_index == 1
     assert source.skeleton == "skel-saved"
