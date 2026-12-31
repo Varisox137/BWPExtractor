@@ -86,11 +86,31 @@ class ReviewApp:
                                      selectforeground="white", font=("Consolas", 10))
         self.atlas_list.pack(fill="both", expand=True)
         self.atlas_list.bind("<<ListboxSelect>>", self.select_atlas)
-        self.candidates = ttk.Frame(body)
-        self.candidates.pack(side="left", fill="both", expand=True)
+        self.candidate_canvas = tk.Canvas(body, highlightthickness=0, bg="#f7f8fa")
+        self.candidate_scrollbar = ttk.Scrollbar(
+            body, orient="vertical", command=self.candidate_canvas.yview,
+        )
+        self.candidate_canvas.pack(side="left", fill="both", expand=True)
+        self.candidate_scrollbar.pack(side="right", fill="y")
+        self._connect_candidate_scrollbar()
+        self.candidates = ttk.Frame(self.candidate_canvas)
+        self.candidate_window = self.candidate_canvas.create_window(
+            (0, 0), window=self.candidates, anchor="nw",
+        )
+        self.candidates.bind("<Configure>", self._update_candidate_scrollregion)
+        self.candidate_canvas.bind("<Configure>", self._resize_candidate_window)
         bottom = ttk.Frame(self.root, padding=12)
         bottom.pack(fill="x", side="bottom")
         ttk.Label(bottom, textvariable=self.status, foreground="#53616f").pack(side="left")
+
+    def _connect_candidate_scrollbar(self) -> None:
+        self.candidate_canvas.configure(yscrollcommand=self.candidate_scrollbar.set)
+
+    def _update_candidate_scrollregion(self, _event=None) -> None:
+        self.candidate_canvas.configure(scrollregion=self.candidate_canvas.bbox("all"))
+
+    def _resize_candidate_window(self, event) -> None:
+        self.candidate_canvas.itemconfigure(self.candidate_window, width=event.width)
 
     def refresh(self) -> None:
         if self._refreshing:
@@ -122,7 +142,7 @@ class ReviewApp:
             self.candidates,
             text=f"page: {current['page']} · skeleton: {current['skeleton']} · status: {current['status']}",
         ).grid(row=0, column=0, columnspan=4, padx=8, pady=(8, 0), sticky="w")
-        for index, candidate in enumerate(current["candidates"][:12]):
+        for index, candidate in enumerate(self.session.visible_candidates):
             signature = candidate["signature"]
             try:
                 path = self.session._read_resource(
@@ -173,7 +193,7 @@ class ReviewApp:
         self.refresh()
 
     def choose_candidate(self, index: int) -> None:
-        count = min(len(self.session.current["candidates"]), 12)
+        count = len(self.session.visible_candidates)
         if not count:
             self.status.set("No candidates for current atlas")
             return

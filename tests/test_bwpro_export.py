@@ -169,7 +169,10 @@ def test_export_source_validates_manifest_and_atomic_failure(tmp_path: Path):
     session = SimpleNamespace(
         viewer=tmp_path / "viewer.exe",
         filtered_items=[{"atlas": "aaaaaaaa"}],
-        current={"candidates": [{"signature": "cccccccc"}]},
+        current={"candidates": [
+            *({"signature": f"{index:08x}"} for index in range(12)),
+            {"signature": "cccccccc"},
+        ]},
         index=0,
         candidate_index=0,
         set_filter=lambda _value: None,

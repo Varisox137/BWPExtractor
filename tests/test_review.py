@@ -74,13 +74,13 @@ def test_review_session_save_resume_and_navigation(tmp_path: Path):
 
     assert root_names.read_bytes() == b'{"cccccccc": "algorithm-exact.png"}'
     atlas_names = json.loads((batch / "aaaaaaaa/manifest/names.json").read_text(encoding="utf-8"))
-    assert atlas_names == {"cccccccc": "page-aaaaaaaa.png"}
+    assert atlas_names == {"dddddddd": "page-aaaaaaaa.png"}
     assert session.selected_atlas == "bbbbbbbb"
     resumed = ReviewSession(batch, resources)
     assert resumed.filtered_items == []
     resumed.set_filter("saved")
     assert resumed.selected_atlas == "aaaaaaaa"
-    assert resumed.selected_candidate == "cccccccc"
+    assert resumed.selected_candidate == "dddddddd"
     resumed.set_filter("all")
     resumed.move_atlas(1)
     assert resumed.selected_atlas == "bbbbbbbb"
@@ -88,6 +88,38 @@ def test_review_session_save_resume_and_navigation(tmp_path: Path):
     assert resumed.candidate_index == 0
     resumed.move_candidate(-1)
     assert resumed.candidate_index == 0
+
+
+def test_review_saved_restores_selected_signature_after_filtering(tmp_path: Path):
+    batch, resources = make_review_batch(tmp_path)
+    session = ReviewSession(batch, resources)
+    session.current["candidates"].reverse()
+
+    session.save_selection()
+    session.set_filter("saved")
+
+    assert session.progress["selections"]["aaaaaaaa"]["selected_index"] == 0
+    assert session.selected_candidate == "dddddddd"
+
+
+def test_review_needs_review_excludes_global_exact_and_saved(tmp_path: Path):
+    batch, resources = make_review_batch(tmp_path)
+    other = tmp_path / "spine-batch-other"
+    (other / "reports").mkdir(parents=True)
+    (other / "reports/summary.json").write_text(json.dumps({
+        "archive": "other.npk", "pairs": [],
+    }), encoding="utf-8")
+    (other / "reports/review-progress.json").write_text(json.dumps({
+        "archive": "other.npk",
+        "selections": {"eeeeeeee": {"selected": "dddddddd", "selected_index": 0}},
+    }), encoding="utf-8")
+    session = ReviewSession(batch, resources)
+
+    assert session.visible_candidates == []
+    session.set_filter("all")
+    assert [candidate["signature"] for candidate in session.visible_candidates] == [
+        "dddddddd", "cccccccc",
+    ]
 
 
 def test_review_preview_and_shared_statistics(tmp_path: Path, monkeypatch):
@@ -143,6 +175,7 @@ def test_review_play_launches_gui_with_selected_candidate(tmp_path: Path, monkey
 
     monkeypatch.setattr("bwp_extractor.review.subprocess.Popen", fake_popen)
     session = ReviewSession(batch, resources, cli, unpremultiply=False)
+    session.set_filter("all")
     session.candidate_index = 1
 
     skel = session.play()
@@ -338,7 +371,7 @@ def test_review_preview_labels_are_stable_across_session_order(tmp_path: Path, m
     }
 
 
-def test_review_candidate_selection_navigation_and_save_stop_at_top12(tmp_path: Path):
+def test_review_candidate_selection_navigation_and_save_allow_all_candidates(tmp_path: Path):
     batch, resources = make_review_batch(tmp_path)
     session = ReviewSession(batch, resources)
     session.current["candidates"] = [
@@ -350,13 +383,13 @@ def test_review_candidate_selection_navigation_and_save_stop_at_top12(tmp_path: 
     ]
     session.candidate_index = 12
 
-    assert session.selected_candidate == "0000000b"
+    assert session.selected_candidate == "0000000c"
     session.move_candidate(1)
-    assert session.candidate_index == 11
+    assert session.candidate_index == 12
     session.save_selection()
     names = json.loads((batch / "aaaaaaaa/manifest/names.json").read_text(encoding="utf-8"))
-    assert names == {"0000000b": "page-aaaaaaaa.png"}
-    assert session.progress["selections"]["aaaaaaaa"]["selected_index"] == 11
+    assert names == {"0000000c": "page-aaaaaaaa.png"}
+    assert session.progress["selections"]["aaaaaaaa"]["selected_index"] == 12
 
 
 def test_review_status_includes_all_categories(tmp_path: Path):
@@ -441,17 +474,29 @@ def test_review_app_shortcuts_ignore_search_inputs():
     assert called == [True]
 
 
-def test_review_app_choose_candidate_clamps_to_top12():
+def test_review_app_connects_canvas_to_scrollbar():
+    app = ReviewApp.__new__(ReviewApp)
+    calls = []
+    scrollbar = SimpleNamespace(set=object())
+    app.candidate_canvas = SimpleNamespace(configure=lambda **kwargs: calls.append(kwargs))
+    app.candidate_scrollbar = scrollbar
+
+    app._connect_candidate_scrollbar()
+
+    assert calls == [{"yscrollcommand": scrollbar.set}]
+
+
+def test_review_app_choose_candidate_accepts_all_candidates():
     app = ReviewApp.__new__(ReviewApp)
     app.session = SimpleNamespace(
-        current={"candidates": [{} for _ in range(13)]},
+        visible_candidates=[{} for _ in range(13)],
         candidate_index=0,
     )
     app.refresh = lambda: None
 
     app.choose_candidate(12)
 
-    assert app.session.candidate_index == 11
+    assert app.session.candidate_index == 12
 
 
 def test_review_app_preview_close_clears_references_and_ignores_stale_window():
@@ -529,6 +574,7 @@ def test_review_app_refresh_shows_design_details_and_hints(monkeypatch):
     app = ReviewApp.__new__(ReviewApp)
     app.session = SimpleNamespace(
         archive="sample.npk", filtered_items=[current], current=current,
+        visible_candidates=[candidate],
         index=0, candidate_index=0, progress={"selections": {}},
         status={
             "selected": 0, "remaining": 1, "total": 1, "needs_review": 1,
@@ -796,6 +842,7 @@ def test_review_app_refresh_preserves_scroll_and_does_not_reselect_atlas(monkeyp
         archive="sample.npk",
         filtered_items=[current, current, current],
         current=current,
+        visible_candidates=[candidate],
         index=2,
         candidate_index=1,
         progress={"selections": {}},
