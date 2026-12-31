@@ -166,7 +166,13 @@ class ReviewSession:
             self.candidate_index = 0
             return
         selection = self.progress["selections"].get(self.selected_atlas)
-        self.candidate_index = selection["selected_index"] if selection else 0
+        if not selection:
+            self.candidate_index = 0
+            return
+        self.candidate_index = next(
+            index for index, candidate in enumerate(self.visible_candidates)
+            if candidate["signature"] == selection["selected"]
+        )
 
     def move_atlas(self, delta: int) -> None:
         self.index = max(0, min(self.index + delta, len(self.filtered_items) - 1))

@@ -92,6 +92,7 @@ class ReviewApp:
         )
         self.candidate_canvas.pack(side="left", fill="both", expand=True)
         self.candidate_scrollbar.pack(side="right", fill="y")
+        self._connect_candidate_scrollbar()
         self.candidates = ttk.Frame(self.candidate_canvas)
         self.candidate_window = self.candidate_canvas.create_window(
             (0, 0), window=self.candidates, anchor="nw",
@@ -101,6 +102,9 @@ class ReviewApp:
         bottom = ttk.Frame(self.root, padding=12)
         bottom.pack(fill="x", side="bottom")
         ttk.Label(bottom, textvariable=self.status, foreground="#53616f").pack(side="left")
+
+    def _connect_candidate_scrollbar(self) -> None:
+        self.candidate_canvas.configure(yscrollcommand=self.candidate_scrollbar.set)
 
     def _update_candidate_scrollregion(self, _event=None) -> None:
         self.candidate_canvas.configure(scrollregion=self.candidate_canvas.bbox("all"))

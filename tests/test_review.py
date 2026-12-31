@@ -90,6 +90,18 @@ def test_review_session_save_resume_and_navigation(tmp_path: Path):
     assert resumed.candidate_index == 0
 
 
+def test_review_saved_restores_selected_signature_after_filtering(tmp_path: Path):
+    batch, resources = make_review_batch(tmp_path)
+    session = ReviewSession(batch, resources)
+    session.current["candidates"].reverse()
+
+    session.save_selection()
+    session.set_filter("saved")
+
+    assert session.progress["selections"]["aaaaaaaa"]["selected_index"] == 0
+    assert session.selected_candidate == "dddddddd"
+
+
 def test_review_needs_review_excludes_global_exact_and_saved(tmp_path: Path):
     batch, resources = make_review_batch(tmp_path)
     other = tmp_path / "spine-batch-other"
@@ -460,6 +472,18 @@ def test_review_app_shortcuts_ignore_search_inputs():
     called = []
     ReviewApp._shortcut(event, lambda: called.append(True))
     assert called == [True]
+
+
+def test_review_app_connects_canvas_to_scrollbar():
+    app = ReviewApp.__new__(ReviewApp)
+    calls = []
+    scrollbar = SimpleNamespace(set=object())
+    app.candidate_canvas = SimpleNamespace(configure=lambda **kwargs: calls.append(kwargs))
+    app.candidate_scrollbar = scrollbar
+
+    app._connect_candidate_scrollbar()
+
+    assert calls == [{"yscrollcommand": scrollbar.set}]
 
 
 def test_review_app_choose_candidate_accepts_all_candidates():
