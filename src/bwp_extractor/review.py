@@ -34,6 +34,7 @@ class ReviewSession:
         self.archive = self._load_summary()["archive"]
         self.items = self._load_items()
         self.progress = self._load_progress()
+        self.used_candidates = self._load_used_candidates()
         self.filter = "needs_review"
         self.query = ""
         self.index = 0
@@ -93,6 +94,27 @@ class ReviewSession:
             raise ValueError("Invalid review progress")
         return progress
 
+    def _load_used_candidates(self) -> set[str]:
+        batches = {self.batch}
+        for pattern in ("spine-batch-*", "spine-multi-match-*"):
+            batches.update(self.batch.parent.glob(pattern))
+        used = set()
+        for batch in batches:
+            summary_path = batch / "reports/summary.json"
+            if summary_path.is_file():
+                summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                used.update(
+                    pair["selected"] for pair in summary.get("pairs", [])
+                    if pair.get("status") == "exact" and pair.get("selected")
+                )
+            progress_path = batch / "reports/review-progress.json"
+            if progress_path.is_file():
+                progress = json.loads(progress_path.read_text(encoding="utf-8"))
+                used.update(
+                    selection["selected"] for selection in progress.get("selections", {}).values()
+                )
+        return used
+
     @property
     def filtered_items(self) -> list[dict]:
         query = self.query.casefold()
@@ -118,12 +140,22 @@ class ReviewSession:
         return items[self.index]
 
     @property
+    def visible_candidates(self) -> list[dict]:
+        candidates = self.current["candidates"]
+        if self.filter != "needs_review":
+            return candidates
+        return [
+            candidate for candidate in candidates
+            if candidate["signature"] not in self.used_candidates
+        ]
+
+    @property
     def selected_atlas(self) -> str:
         return self.current["atlas"]
 
     @property
     def selected_candidate(self) -> str:
-        candidates = self.current["candidates"][:12]
+        candidates = self.visible_candidates
         if not candidates:
             raise ValueError("No candidates for current atlas")
         self.candidate_index = max(0, min(self.candidate_index, len(candidates) - 1))
@@ -144,7 +176,7 @@ class ReviewSession:
         if not self.filtered_items:
             self.candidate_index = 0
             return
-        count = min(len(self.current["candidates"]), 12)
+        count = len(self.visible_candidates)
         self.candidate_index = max(0, min(self.candidate_index + delta, count - 1))
 
     def set_filter(self, value: str) -> None:
@@ -170,6 +202,7 @@ class ReviewSession:
             "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         }
         self.store.write_json("reports/review-progress.json", self.progress)
+        self.used_candidates.add(selected)
         self.restore_candidate()
 
     def next_unreviewed(self) -> None:

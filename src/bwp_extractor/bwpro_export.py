@@ -274,7 +274,7 @@ def export_source(
         if item["atlas"] == source.atlas
     )
     session.candidate_index = next(
-        index for index, candidate in enumerate(session.current["candidates"][:12])
+        index for index, candidate in enumerate(session.current["candidates"])
         if candidate["signature"] == source.candidate
     )
     skel, atlas, _ = session._candidate_bundle()
