@@ -78,7 +78,7 @@ def parse_multi_atlas_geometry(data: bytes) -> MultiAtlasGeometry:
         lines = text.splitlines()
         pages = parse_atlas_pages(data)
         regions = parse_atlas(data).regions
-        if len(pages) != 1 or len(regions) < 2:
+        if len(pages) != 1 or not regions:
             raise error
         page_index = next(
             index for index, line in enumerate(lines[:-1])
