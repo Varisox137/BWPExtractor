@@ -12,6 +12,7 @@ from bwp_extractor.bwpro_export import (
     collect_animation_sources,
     export_all,
     export_source,
+    is_loop_track,
     parse_animation_names,
     select_field_track,
     write_player_files,
@@ -198,6 +199,36 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     assert player != "custom-player"
     assert "Cut-in" not in player
     assert "cutin.webm" not in player
+
+
+def test_loop_track_classification_and_metadata_migration(tmp_path: Path):
+    assert is_loop_track("battlestand")
+    assert is_loop_track("idle1")
+    assert is_loop_track("deck_idle")
+    assert is_loop_track("idle")
+    assert not is_loop_track("born")
+    root = tmp_path / "out/18909"
+    root.mkdir(parents=True)
+    (root / "field.webm").write_bytes(b"webm")
+    document = {
+        "schema_version": 2,
+        "pixel_format": "yuva420p",
+        "view_size": [2048, 2048],
+        "view_scale": 2,
+        "crf": 4,
+        "id": "18909",
+        "source": {"archive": "spine_hero1.npk"},
+        "tracks": {"field": {"name": "born", "file": "field.webm", "loop": True}},
+    }
+    (root / "animation.json").write_text(json.dumps(document), encoding="utf-8")
+    (tmp_path / "out/animations.json").write_text(json.dumps([{"id": "18909"}]), encoding="utf-8")
+
+    write_player_files([], tmp_path / "out")
+
+    updated = json.loads((root / "animation.json").read_text(encoding="utf-8"))
+    assert updated["tracks"]["field"]["loop"] is False
+    assert (root / "field.webm").read_bytes() == b"webm"
+    assert "item.tracks.field.loop" in (tmp_path / "out/index.html").read_text(encoding="utf-8")
 
 
 def test_export_source_validates_manifest_and_atomic_failure(tmp_path: Path):

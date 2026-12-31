@@ -98,7 +98,7 @@ uv run python scripts/match_spine_multi.py output/animation-spine_20261222_13485
 uv run python scripts/export_bwpro_animations.py --output-root output --output output/bwpro-animations --viewer .tools/SpineViewer/SpineViewerCLI.exe
 ```
 
-每项只包含 `animation.json` 和 `field.webm`，field 优先使用 `battlestand/idle1`；导出使用固定 `2048×2048`、`s=2` 视窗（保持 1024 基准构图并提高像素密度）、带透明背景的 VP9 Profile 0 `yuva420p` 和 `CRF 4`，兼顾画面细节与系统播放器兼容性。清单使用 `schema_version: 2`，旧双轨道、低分辨率或不透明产物会自动重导并移除 `cutin.webm`。全局包含 `animations.json`、`animations.js`、`index.html`、`id-map.json` 与 `reports/export.json`。`index.html` 可直接双击播放，不依赖本地服务器；`id-map.json` 只删除废弃的 `cutin` 段，保留 field、card_art 和其他已有人工内容。已有完整产物会跳过，`--force` 可重导，`--atlas`、`--limit` 可缩小范围。数字 ID 与 BWPro 的式神/卡牌 ID 必须在 `id-map.json` 中人工确认，未确认时不自动启用。
+每项只包含 `animation.json` 和 `field.webm`，field 优先使用 `battlestand/idle1`；`battlestand/idle1/deck_idle/idle` 循环播放，`born` 等其他轨道单次播放，旧 loop 元数据会迁移且无需重编码；导出使用固定 `2048×2048`、`s=2` 视窗（保持 1024 基准构图并提高像素密度）、带透明背景的 VP9 Profile 0 `yuva420p` 和 `CRF 4`，兼顾画面细节与系统播放器兼容性。清单使用 `schema_version: 2`，旧双轨道、低分辨率或不透明产物会自动重导并移除 `cutin.webm`。全局包含 `animations.json`、`animations.js`、`index.html`、`id-map.json` 与 `reports/export.json`。`index.html` 可直接双击播放，不依赖本地服务器；`id-map.json` 只删除废弃的 `cutin` 段，保留 field、card_art 和其他已有人工内容。已有完整产物会跳过，`--force` 可重导，`--atlas`、`--limit` 可缩小范围。数字 ID 与 BWPro 的式神/卡牌 ID 必须在 `id-map.json` 中人工确认，未确认时不自动启用。
 
 `dedup_output.py` 对已有输出按 SHA-256 去重，默认根目录为 `output`，也可显式指定：
 
