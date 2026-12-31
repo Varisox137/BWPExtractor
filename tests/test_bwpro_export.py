@@ -13,7 +13,7 @@ from bwp_extractor.bwpro_export import (
     export_all,
     export_source,
     parse_animation_names,
-    select_tracks,
+    select_field_track,
     write_player_files,
 )
 
@@ -96,9 +96,9 @@ def test_collect_saved_exact_duplicates_and_non_numeric(tmp_path: Path):
 def test_animation_name_parsing_and_track_preferences():
     names = parse_animation_names(">>>>>>>>>>>>>>> Animations >>>>>>>>>>>>>>>\nName\tDuration\nborn\t1\nbattlestand\t2\n")
 
-    assert select_tracks(names) == ("born", "battlestand")
-    assert select_tracks(["born_break", "born", "idle1"]) == ("born_break", "idle1")
-    assert select_tracks(["other"]) == ("other", "other")
+    assert select_field_track(names) == "battlestand"
+    assert select_field_track(["born_break", "born", "idle1"]) == "idle1"
+    assert select_field_track(["other"]) == "other"
 
 
 def test_export_source_writes_webm_and_player_files(tmp_path: Path):
@@ -143,18 +143,25 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
 
     assert result == "exported"
     assert session.candidate_index == 1
-    assert (tmp_path / "out/28105/cutin.webm").read_bytes() == b"webm"
+    assert not (tmp_path / "out/28105/cutin.webm").exists()
     assert (tmp_path / "out/28105/field.webm").read_bytes() == b"webm"
-    assert any("--fixed-view" in command for command in commands)
     exports = [command for command in commands if "export" in command]
-    assert all(command[command.index("--ff-pixfmt") + 1] == "yuva420p" for command in exports)
-    assert all(command[command.index("--color") + 1] == "#00000000" for command in exports)
-    assert len(environments) == 3
+    assert len(exports) == 1
+    assert exports[0][exports[0].index("--fixed-view") + 1] == "w=2048,h=2048,x=0,y=0,s=2"
+    assert exports[0][exports[0].index("--ff-pixfmt") + 1] == "yuva420p"
+    assert exports[0][exports[0].index("--color") + 1] == "#00000000"
+    assert "-crf 4" in exports[0][exports[0].index("--ff-args") + 1]
+    assert len(environments) == 2
     assert all(item is environment for item in environments)
     document = json.loads((tmp_path / "out/28105/animation.json").read_text(encoding="utf-8"))
+    assert document["schema_version"] == 2
     assert document["pixel_format"] == "yuva420p"
-    assert document["tracks"]["cutin"]["name"] == "born_break"
+    assert document["view_size"] == [2048, 2048]
+    assert document["view_scale"] == 2
+    assert document["crf"] == 4
+    assert set(document["tracks"]) == {"field"}
     assert document["tracks"]["field"]["name"] == "battlestand"
+    assert document["tracks"]["field"]["source_rect"] == [0, 0, 2048, 2048]
     assert document["tracks"]["field"]["target"] == "art_window"
     assert export_source(source, session, tmp_path / "out") == "skipped"
 
@@ -162,15 +169,24 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     assert (tmp_path / "out/index.html").is_file()
     assert (tmp_path / "out/animations.js").is_file()
     mapping = tmp_path / "out/id-map.json"
-    custom = {"28105": {"cutin": {"kind": "card", "id": 123}}}
+    custom = {
+        "28105": {
+            "cutin": {"kind": "card", "id": 123},
+            "field": {"kind": "shikigami", "id": 456},
+            "card_art": {"kind": "card", "id": 789},
+        },
+    }
     mapping.write_text(json.dumps(custom), encoding="utf-8")
     second = AnimationSource(
         tmp_path / "batch2", "sample2.npk", "bbbbbbbb", "skel2", "dddddddd", 0, "25805.png", "saved",
     )
     write_player_files([source, second], tmp_path / "out")
     updated = json.loads(mapping.read_text(encoding="utf-8"))
-    assert updated["28105"] == custom["28105"]
+    assert "cutin" not in updated["28105"]
+    assert updated["28105"]["field"] == custom["28105"]["field"]
+    assert updated["28105"]["card_art"] == custom["28105"]["card_art"]
     assert "25805" in updated
+    assert "cutin" not in updated["25805"]
     (tmp_path / "out/index.html").write_text("custom-player", encoding="utf-8")
     (tmp_path / "out/animations.json").write_text(json.dumps([
         {"id": 123}, {"id": "28105"},
@@ -178,6 +194,10 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     write_player_files([source], tmp_path / "out")
     documents = json.loads((tmp_path / "out/animations.json").read_text(encoding="utf-8"))
     assert all("archive" in document["source"] for document in documents)
+    player = (tmp_path / "out/index.html").read_text(encoding="utf-8")
+    assert player != "custom-player"
+    assert "Cut-in" not in player
+    assert "cutin.webm" not in player
 
 
 def test_export_source_validates_manifest_and_atomic_failure(tmp_path: Path):
@@ -229,6 +249,7 @@ def test_export_source_validates_manifest_and_atomic_failure(tmp_path: Path):
         (tmp_path / "out/28105/field.webm").write_bytes(b"old")
         export_module.subprocess.run = fake_run
         assert export_source(source, session, tmp_path / "out") == "exported"
+        assert not (tmp_path / "out/28105/cutin.webm").exists()
         before = (tmp_path / "out/28105/animation.json").read_bytes()
 
         def fail_on_field(command, **kwargs):

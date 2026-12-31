@@ -4,7 +4,7 @@
 
 **Goal:** 合并重复的几何解析与来源收集逻辑，并将当前所有 `saved + exact` 数字动画导出为每组一个高清晰、可播放、透明的 `field.webm`。
 
-**Architecture:** 旧单图几何解析委托给已支持单区域的多区域解析，但保留旧报告与评分行为。导出收集器统一读取单图/多图报告并去重；正式产物使用 schema 2、2048×2048、VP9 Profile 0 `yuva420p`、CRF 4、透明背景，仅含 field 轨道。
+**Architecture:** 旧单图几何解析委托给已支持单区域的多区域解析，但保留旧报告与评分行为。导出收集器统一读取单图/多图报告并去重；正式产物使用 schema 2、2048×2048、`view_scale=2`、VP9 Profile 0 `yuva420p`、CRF 4、透明背景，仅含 field 轨道。
 
 **Tech Stack:** Python 3.12+、Pillow、SpineViewerCLI、imageio-ffmpeg、pytest。
 
