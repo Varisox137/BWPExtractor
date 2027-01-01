@@ -99,9 +99,26 @@ def load_records(output_root: Path) -> list[CandidateRecord]:
         if "archive" in progress and progress["archive"] != archive:
             raise ValueError(f"Invalid review progress: {batch}")
         selections = progress["selections"]
+        pair_atlases = {pair["atlas"] for pair in summary["pairs"]}
+        orphaned = sorted(selections.keys() - pair_atlases)
+        if orphaned:
+            raise ValueError(
+                f"Orphaned saved selections in {batch_name}: {', '.join(orphaned)}",
+            )
         for pair in summary["pairs"]:
             atlas = pair["atlas"]
             selection = selections.get(atlas)
+            if atlas in selections:
+                selected = selection.get("selected") if isinstance(selection, dict) else None
+                selected_index = (
+                    selection.get("selected_index") if isinstance(selection, dict) else None
+                )
+                if (
+                    not isinstance(selection, dict)
+                    or not isinstance(selected, str) or not selected
+                    or type(selected_index) is not int or selected_index < 0
+                ):
+                    raise ValueError(f"Invalid saved selection: {batch_name}/{atlas}")
             if selection is not None and not pair.get("skeleton"):
                 raise ValueError(f"Invalid saved skeleton: {batch_name}/{atlas}")
             single = batch / atlas / "reports/spine-image-match.json"

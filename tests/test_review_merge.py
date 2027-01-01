@@ -34,6 +34,30 @@ def test_select_record_uses_latest_saved_timestamp():
     assert select_record([older, newer]) is newer
 
 
+@pytest.mark.parametrize(("statuses", "winner"), [
+    (("exact", "misc"), 0),
+    (("misc", "needs_review"), 0),
+    (("needs_review", "unsupported"), 0),
+    (("needs_review", "skipped"), 0),
+])
+def test_select_record_state_precedence(statuses, winner):
+    records = [record(status, source_rank) for source_rank, status in enumerate(statuses)]
+    assert select_record(records) is records[winner]
+
+
+def test_select_record_uses_source_rank_for_equal_saved_timestamps():
+    timestamp = "2027-01-01T00:00:00+00:00"
+    preferred = record("needs_review", 0, timestamp, "preferred")
+    other = record("needs_review", 4, timestamp, "other")
+    assert select_record([other, preferred]) is preferred
+
+
+def test_select_record_compares_naive_and_aware_timestamps():
+    naive = record("needs_review", 0, "2027-01-01T00:00:00", "naive")
+    aware = record("needs_review", 4, "2027-01-01T09:00:00+08:00", "aware")
+    assert select_record([naive, aware]) is aware
+
+
 def test_numeric_page_requires_a_fully_numeric_stem():
     assert is_numeric_report({"page": "12301.png"})
     assert not is_numeric_report({"page": "12301_effect.png"})
@@ -322,3 +346,46 @@ def test_merge_numeric_batches_rolls_back_all_targets_after_rename_failure(
     assert snapshot_tree(output) == before
     assert list(backup.rglob("*")) == []
     assert not staging.exists()
+
+
+def test_merge_numeric_batches_rejects_orphaned_selection_without_touching_target(tmp_path):
+    output = make_merge_input(tmp_path)
+    target = output / "all-numeric-main"
+    before = snapshot_tree(target)
+    progress_path = output / "spine-batch-main/reports/review-progress.json"
+    progress = json.loads(progress_path.read_text(encoding="utf-8"))
+    progress["selections"]["deadbeef"] = {
+        "selected": "chosen", "selected_index": 0,
+        "updated_at": "2027-01-01T00:00:00+00:00",
+    }
+    progress_path.write_text(json.dumps(progress), encoding="utf-8")
+
+    with pytest.raises(ValueError) as error:
+        review_merge.merge_numeric_batches(output, tmp_path / "backup")
+
+    assert "spine-batch-main" in str(error.value)
+    assert "deadbeef" in str(error.value)
+    assert snapshot_tree(target) == before
+
+
+@pytest.mark.parametrize("selection", [
+    pytest.param(None, id="selection-not-dict"),
+    pytest.param({"selected_index": 0}, id="missing-selected"),
+    pytest.param({"selected": "", "selected_index": 0}, id="empty-selected"),
+    pytest.param({"selected": 1, "selected_index": 0}, id="selected-not-string"),
+    pytest.param({"selected": "chosen"}, id="missing-selected-index"),
+    pytest.param({"selected": "chosen", "selected_index": -1}, id="negative-index"),
+    pytest.param({"selected": "chosen", "selected_index": "0"}, id="string-index"),
+    pytest.param({"selected": "chosen", "selected_index": False}, id="bool-index"),
+])
+def test_load_records_validates_saved_selection_schema(tmp_path, selection):
+    output = tmp_path / "output"
+    batch = output / "all-numeric-main"
+    write_saved_batch(batch)
+    progress_path = batch / "reports/review-progress.json"
+    progress = json.loads(progress_path.read_text(encoding="utf-8"))
+    progress["selections"]["aaaaaaaa"] = selection
+    progress_path.write_text(json.dumps(progress), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="saved selection"):
+        review_merge.load_records(output)
