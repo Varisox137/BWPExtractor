@@ -41,6 +41,8 @@
 
 扩展检查后，另有 84 个数字命名但尚未进入 saved/exact 的 atlas 组，已按 NPK 建立 `all-numeric-*` 与 `all-numeric-*-alt` 复核批次，统一生成匹配框架与候选。`scenerio` 没有新增遗漏组。最终验证按 atlas 精确定位并实际调用 SpineViewer 导出首帧，84 个主批次与 84 个备用批次均成功；备用批次中 42 项没有另一个可加载的 skel，已回退到主批次使用的已验证 skel。此前仅查询 skel 动画列表或按页面名包含匹配不能证明 atlas 可加载，不能代替该验证。
 
+合并后 `all-numeric-main`、`all-numeric-hero1`、`all-numeric-hero2`、`all-numeric-hero3`、`all-numeric-scenerio` 分别为 315、248、368、295、2 项。统一主批次及对应 `-alt` 批次是正式复核与导出来源；旧 `spine-batch-*`、`spine-multi-match-*`、`cutin-review*`、`base00-review*` 仅作历史备份，目录保留但不参与正式收集。
+
 ## 觉醒 cut-in 框架检查
 
 未见单图匹配的式神中，许多仍能找到带 skeleton 的 atlas 或候选 skeleton。当前主要问题是：

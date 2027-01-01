@@ -21,7 +21,7 @@ from bwp_extractor.bwpro_export import (
 
 def test_collect_saved_exact_duplicates_and_non_numeric(tmp_path: Path):
     root = tmp_path / "output"
-    batch = root / "spine-multi-match-hero2"
+    batch = root / "all-numeric-hero2"
     (batch / "reports").mkdir(parents=True)
     (batch / "reports/review-progress.json").write_text(json.dumps({
         "selections": {
@@ -55,13 +55,22 @@ def test_collect_saved_exact_duplicates_and_non_numeric(tmp_path: Path):
         "archive": "spine_hero1.npk",
         "pairs": [{"atlas": "ffffffff", "skeleton": "skel-first", "status": "exact", "selected": "ffffffff"}],
     }), encoding="utf-8")
+    (earlier / "reports/review-progress.json").write_text(json.dumps({
+        "selections": {"10101010": {"selected": "20202020", "selected_index": 0}},
+    }), encoding="utf-8")
+    (earlier / "10101010/reports").mkdir(parents=True)
+    (earlier / "10101010/reports/spine-multi-match.json").write_text(json.dumps({
+        "archive": "spine_hero1.npk", "skeleton": "legacy-saved-skel", "page": "18911.png",
+    }), encoding="utf-8")
+    (earlier / "10101010/manifest").mkdir(parents=True)
+    (earlier / "10101010/manifest/names.json").write_text('{"20202020": "18911.png"}', encoding="utf-8")
     (earlier / "ffffffff/reports").mkdir(parents=True)
     (earlier / "ffffffff/reports/spine-multi-match.json").write_text(json.dumps({
         "archive": "spine_hero1.npk", "skeleton": "skel-first", "page": "28105.png",
     }), encoding="utf-8")
     (earlier / "manifest").mkdir(parents=True)
     (earlier / "manifest/names.json").write_text('{"ffffffff": "28105.png"}', encoding="utf-8")
-    single = root / "spine-batch-hero1"
+    single = root / "all-numeric-hero1"
     (single / "reports").mkdir(parents=True)
     (single / "reports/summary.json").write_text(json.dumps({
         "archive": "spine_hero1.npk",
@@ -90,8 +99,12 @@ def test_collect_saved_exact_duplicates_and_non_numeric(tmp_path: Path):
     assert source.candidate_index == 1
     assert source.skeleton == "skel-saved"
     assert source.status == "saved"
-    assert [source.atlas for source in collection.duplicates] == ["ffffffff", "eeeeeeee"]
+    assert [source.atlas for source in collection.duplicates] == ["eeeeeeee"]
     assert [source.atlas for source in collection.non_numeric] == ["bbbbbbbb"]
+    assert all(
+        source.batch != earlier
+        for source in (*collection.sources, *collection.duplicates, *collection.non_numeric)
+    )
 
 
 def test_animation_name_parsing_and_track_preferences():
@@ -304,7 +317,7 @@ def test_export_source_validates_manifest_and_atomic_failure(tmp_path: Path):
 
 
 def test_export_all_isolates_workers_and_preserves_result_order(tmp_path: Path):
-    batch = tmp_path / "spine-multi-match-hero1"
+    batch = tmp_path / "all-numeric-hero1"
     sources = tuple(
         AnimationSource(batch, "sample.npk", atlas, "skel", atlas, 0, f"{page}.png", "saved")
         for atlas, page in (("aaaaaaaa", "1"), ("bbbbbbbb", "2"), ("cccccccc", "3"))

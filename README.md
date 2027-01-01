@@ -92,7 +92,13 @@ uv run python scripts/match_spine_multi.py output/animation-spine_20261222_13485
 
 单区域与多区域 atlas 都可使用多匹配评分器。默认最多处理 20 个、每个不超过 20 区域的 atlas；`--max-regions 0` 取消区域上限，重复传入 `--atlas SIGNATURE` 可指定 atlas 并绕过这两个限制。候选按 `missing_regions → outside_alpha → region_error` 排序，分别表示空区域数、atlas 区域外 alpha 总量和区域 bbox 误差。`rotate: true` 使用交换后的打包宽高。每项输出完整 JSON 和 top12 区域框诊断图；只有唯一 `missing=0、region_error=0、outside_alpha=0` 的候选才报告 `exact`，否则保留 `needs_review/unmatched`。单张坏图进入 `candidate_errors`，其余候选继续处理，但该 atlas 不自动选择且命令返回 1。几何 exact 仍不等于语义正确。
 
-`export_bwpro_animations.py` 将单图、多部件、cut-in、00 立绘与全数字命名复核批次中所有人工 `saved` 和算法 `exact` 的数字动画统一导出为可直接播放的 WebM 与浏览器索引：
+数字动画复核先通过以下命令将历史批次合并到五个统一主批次；正式复核与导出只读取 `all-numeric-{main,hero1,hero2,hero3,scenerio}` 及对应的 `all-numeric-{main,hero1,hero2,hero3}-alt`，旧批次仅作历史备份：
+
+```bash
+uv run python scripts/merge_review_batches.py --output-root output
+```
+
+`export_bwpro_animations.py` 将上述统一批次中所有人工 `saved` 和算法 `exact` 的数字动画统一导出为可直接播放的 WebM 与浏览器索引：
 
 ```bash
 uv run python scripts/export_bwpro_animations.py --output-root output --output output/bwpro-animations --viewer .tools/SpineViewer/SpineViewerCLI.exe
