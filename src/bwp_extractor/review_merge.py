@@ -91,21 +91,31 @@ def load_records(output_root: Path) -> list[CandidateRecord]:
         names = _read_json(batch / "manifest/names.json", {})
         if not isinstance(names, dict):
             raise ValueError(f"Invalid batch manifest: {batch}")
-        progress = _read_json(batch / "reports/review-progress.json", {})
-        selections = progress.get("selections", {})
-        if not isinstance(selections, dict) or (
-            "archive" in progress and progress["archive"] != archive
-        ):
+        progress = _read_json(
+            batch / "reports/review-progress.json", {"selections": {}},
+        )
+        if not isinstance(progress, dict) or not isinstance(progress.get("selections"), dict):
             raise ValueError(f"Invalid review progress: {batch}")
+        if "archive" in progress and progress["archive"] != archive:
+            raise ValueError(f"Invalid review progress: {batch}")
+        selections = progress["selections"]
         for pair in summary["pairs"]:
             atlas = pair["atlas"]
+            selection = selections.get(atlas)
+            if selection is not None and not pair.get("skeleton"):
+                raise ValueError(f"Invalid saved skeleton: {batch_name}/{atlas}")
             single = batch / atlas / "reports/spine-image-match.json"
             multi = batch / atlas / "reports/spine-multi-match.json"
             report_path = single if single.is_file() else multi
+            if not report_path.is_file() and pair.get("status") in {"unsupported", "skipped"}:
+                if selection is not None:
+                    raise ValueError(f"Invalid saved match report: {batch_name}/{atlas}")
+                continue
             report = _read_json(report_path)
             if not isinstance(report, dict) or report.get("archive") != archive:
                 raise ValueError(f"Invalid match report: {report_path}")
-            selection = selections.get(atlas)
+            if not isinstance(report.get("page"), str) or not report["page"]:
+                raise ValueError(f"Invalid match report page: {report_path}")
             if selection is not None:
                 selected = selection.get("selected")
                 candidates = report.get("candidates", [])
@@ -200,11 +210,24 @@ def replace_batches(
     counts: dict[str, int],
 ) -> None:
     backup_root.mkdir(parents=True, exist_ok=True)
-    for target in counts:
-        destination = output_root / target
-        if destination.exists():
-            destination.rename(backup_root / target)
-        (staging_root / target).rename(destination)
+    moved = []
+    try:
+        for target in counts:
+            destination = output_root / target
+            staged = staging_root / target
+            backup = backup_root / target
+            existed = destination.exists()
+            if existed:
+                destination.rename(backup)
+            moved.append((destination, staged, backup, existed))
+            staged.rename(destination)
+    except Exception:
+        for destination, staged, backup, existed in reversed(moved):
+            if destination.exists():
+                destination.rename(staged)
+            if existed:
+                backup.rename(destination)
+        raise
 
 
 def merge_numeric_batches(output_root: Path, backup_root: Path) -> dict[str, int]:

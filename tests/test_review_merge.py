@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from bwp_extractor import review_merge
 from bwp_extractor.review_merge import CandidateRecord, is_numeric_report, select_record
 
@@ -39,7 +41,9 @@ def test_numeric_page_requires_a_fully_numeric_stem():
     assert not is_numeric_report({"page": "effect.png"})
 
 
-def write_merge_batch(batch, entries, *, selections=None, root_names=None):
+def write_merge_batch(
+    batch, entries, *, selections=None, root_names=None, archive="spine.npk",
+):
     pairs = []
     for entry in entries:
         atlas = entry["atlas"]
@@ -50,11 +54,13 @@ def write_merge_batch(batch, entries, *, selections=None, root_names=None):
             "selected": entry.get("selected"),
             "error": None,
         })
+        if entry.get("report_name") is None:
+            continue
         report_dir = batch / atlas / "reports"
         report_dir.mkdir(parents=True)
         (batch / atlas / "manifest").mkdir()
         (report_dir / entry["report_name"]).write_text(json.dumps({
-            "archive": "spine.npk",
+            "archive": archive,
             "page": entry["page"],
             "selected": entry.get("selected"),
             "candidates": entry.get("candidates", []),
@@ -62,14 +68,14 @@ def write_merge_batch(batch, entries, *, selections=None, root_names=None):
         (batch / atlas / "manifest/names.json").write_text(
             json.dumps(entry.get("names", {})), encoding="utf-8",
         )
-    (batch / "reports").mkdir()
+    (batch / "reports").mkdir(parents=True)
     (batch / "reports/summary.json").write_text(json.dumps({
-        "archive": "spine.npk",
+        "archive": archive,
         "pairs": pairs,
     }), encoding="utf-8")
     if selections is not None:
         (batch / "reports/review-progress.json").write_text(json.dumps({
-            "archive": "spine.npk",
+            "archive": archive,
             "selections": selections,
         }), encoding="utf-8")
     (batch / "manifest").mkdir()
@@ -172,3 +178,147 @@ def test_merge_numeric_batches_is_idempotent(tmp_path):
     }
 
     assert after == before
+
+
+def write_saved_batch(batch):
+    write_merge_batch(
+        batch,
+        [{
+            "atlas": "aaaaaaaa", "status": "needs_review", "page": "12301.png",
+            "report_name": "spine-multi-match.json",
+            "candidates": [{"signature": "chosen"}],
+            "names": {"chosen": "12301.png"},
+        }],
+        selections={
+            "aaaaaaaa": {
+                "selected": "chosen", "selected_index": 0,
+                "updated_at": "2026-12-31T01:00:00+08:00",
+            },
+        },
+    )
+
+
+def test_load_records_allows_unsupported_and_skipped_without_reports(tmp_path):
+    output = tmp_path / "output"
+    write_merge_batch(
+        output / "spine-multi-match-spine",
+        [
+            {
+                "atlas": "aaaaaaaa", "status": "exact", "page": "12301.png",
+                "report_name": "spine-multi-match.json", "selected": "chosen",
+            },
+            {"atlas": "bbbbbbbb", "status": "unsupported", "report_name": None},
+            {"atlas": "cccccccc", "status": "skipped", "report_name": None},
+        ],
+    )
+
+    records = review_merge.load_records(output)
+
+    assert [record.pair["atlas"] for record in records] == ["aaaaaaaa"]
+
+
+@pytest.mark.parametrize("status", ["unsupported", "skipped"])
+def test_load_records_rejects_saved_pair_without_report(tmp_path, status):
+    output = tmp_path / "output"
+    write_merge_batch(
+        output / "spine-multi-match-spine",
+        [{"atlas": "aaaaaaaa", "status": status, "report_name": None}],
+        selections={
+            "aaaaaaaa": {"selected": "chosen", "selected_index": 0},
+        },
+    )
+
+    with pytest.raises(ValueError, match="saved"):
+        review_merge.load_records(output)
+
+
+def test_load_records_requires_selections_in_existing_progress(tmp_path):
+    output = tmp_path / "output"
+    batch = output / "all-numeric-main"
+    write_merge_batch(
+        batch,
+        [{
+            "atlas": "aaaaaaaa", "status": "exact", "page": "12301.png",
+            "report_name": "spine-multi-match.json", "selected": "chosen",
+        }],
+        selections={},
+    )
+    (batch / "reports/review-progress.json").write_text(
+        json.dumps({"archive": "spine.npk"}), encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="review progress"):
+        review_merge.load_records(output)
+
+
+def test_load_records_requires_report_page(tmp_path):
+    output = tmp_path / "output"
+    batch = output / "all-numeric-main"
+    write_saved_batch(batch)
+    report_path = batch / "aaaaaaaa/reports/spine-multi-match.json"
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    del report["page"]
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="page"):
+        review_merge.load_records(output)
+
+
+def test_load_records_requires_saved_pair_skeleton(tmp_path):
+    output = tmp_path / "output"
+    batch = output / "all-numeric-main"
+    write_saved_batch(batch)
+    summary_path = batch / "reports/summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    del summary["pairs"][0]["skeleton"]
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="skeleton"):
+        review_merge.load_records(output)
+
+
+def snapshot_tree(root):
+    return {
+        path.relative_to(root): path.read_bytes() if path.is_file() else None
+        for path in root.rglob("*")
+    }
+
+
+def test_merge_numeric_batches_rolls_back_all_targets_after_rename_failure(
+    tmp_path, monkeypatch,
+):
+    output = tmp_path / "output"
+    for target, archive in (
+        ("all-numeric-main", "spine.npk"),
+        ("all-numeric-hero1", "spine_hero1.npk"),
+    ):
+        write_merge_batch(
+            output / target,
+            [{
+                "atlas": "aaaaaaaa", "status": "exact", "page": "12301.png",
+                "report_name": "spine-multi-match.json", "selected": "chosen",
+            }],
+            archive=archive,
+        )
+    before = snapshot_tree(output)
+    backup = tmp_path / "backup"
+    staging = output / ".backup.staging"
+    original_rename = Path.rename
+    failed = False
+
+    def fail_hero1_staging_rename(self, target):
+        nonlocal failed
+        if self == staging / "all-numeric-hero1" and not failed:
+            failed = True
+            raise OSError("simulated rename failure")
+        return original_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", fail_hero1_staging_rename)
+
+    with pytest.raises(OSError, match="simulated rename failure"):
+        review_merge.merge_numeric_batches(output, backup)
+
+    assert failed
+    assert snapshot_tree(output) == before
+    assert list(backup.rglob("*")) == []
+    assert not staging.exists()
