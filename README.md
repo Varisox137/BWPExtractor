@@ -92,7 +92,7 @@ uv run python scripts/match_spine_multi.py output/animation-spine_20261222_13485
 
 单区域与多区域 atlas 都可使用多匹配评分器。默认最多处理 20 个、每个不超过 20 区域的 atlas；`--max-regions 0` 取消区域上限，重复传入 `--atlas SIGNATURE` 可指定 atlas 并绕过这两个限制。候选按 `missing_regions → outside_alpha → region_error` 排序，分别表示空区域数、atlas 区域外 alpha 总量和区域 bbox 误差。`rotate: true` 使用交换后的打包宽高。每项输出完整 JSON 和 top12 区域框诊断图；只有唯一 `missing=0、region_error=0、outside_alpha=0` 的候选才报告 `exact`，否则保留 `needs_review/unmatched`。单张坏图进入 `candidate_errors`，其余候选继续处理，但该 atlas 不自动选择且命令返回 1。几何 exact 仍不等于语义正确。
 
-`export_bwpro_animations.py` 将单图与多部件 Spine 批次中所有人工 `saved` 和算法 `exact` 的数字动画统一导出为可直接播放的 WebM 与浏览器索引：
+`export_bwpro_animations.py` 将单图、多部件及 cut-in 复核批次中所有人工 `saved` 和算法 `exact` 的数字动画统一导出为可直接播放的 WebM 与浏览器索引：
 
 ```bash
 uv run python scripts/export_bwpro_animations.py --output-root output --output output/bwpro-animations --viewer .tools/SpineViewer/SpineViewerCLI.exe
@@ -122,7 +122,7 @@ uv run python scripts/review_spine.py output/spine-multi-match-spine \
   --resources output/animation-spine_20261222_134859
 ```
 
-程序按单项报告自动识别单区域或多区域格式。多区域候选显示 `missing/matched/region_error/outside`，单区域仍显示 `score/bbox/position_error/size_error`。两种格式都默认高亮 top1，但只有明确保存才记录人工选择，不会把第一名自动记为 selected 或 probable。默认 `needs_review` 只列尚未人工确认的条目，并在 atlas 条目和候选图片两个层面排除同一 NPK 的所有 `spine-batch-*` 与 `spine-multi-match-*` 中已人工 `saved` 的记录；其他 NPK 的 saved 和算法 exact 不参与排除。已保存项移入下拉框的 `saved`，并在其中恢复当时选择的候选，算法状态本身不改写。
+程序按单项报告自动识别单区域或多区域格式。多区域候选显示 `missing/matched/region_error/outside`，单区域仍显示 `score/bbox/position_error/size_error`。两种格式都默认高亮 top1，但只有明确保存才记录人工选择，不会把第一名自动记为 selected 或 probable。默认 `needs_review` 只列尚未人工确认的条目，并在 atlas 条目和候选图片两个层面排除同一 NPK 的所有 `spine-batch-*` 与 `spine-multi-match-*` 中已人工 `saved` 的记录；其他 NPK 的 saved 和算法 exact 不参与排除。已保存项移入下拉框的 `saved`，并在其中恢复当时选择的候选，算法状态本身不改写。`misc` 用于暂时不重要的条目，不参与 needs_review 和统一导出。
 
 Spine 组包默认仅对高置信度预乘 alpha PNG 解除预乘，但会对所有 RGBA 图片做 3 像素 RGB 颜色扩散后预览或播放，减少人体小部件的灰黑晕边；颜色扩散阶段不改 alpha 或非零 alpha 像素的 RGB。规范化使用 Pillow C 运算，2048×2048 图片首次处理约 2 秒，之后复用缓存。派生图按源 SHA-256 缓存到 `normalized/spine/<archive>/`，原始 raw、converted 和 manifest 不变；`--no-unpremultiply` 可关闭该处理。检测要求足够多的半透明像素、至少 16 种 alpha、至少 99% 满足 `max(RGB)<=alpha`、至少 1% 接近饱和比例、RGB/alpha 中位数不超过 0.9，且全透明像素至少 99% 为黑色，避免把暗色直通图误判为预乘。
 

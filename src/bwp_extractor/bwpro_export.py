@@ -14,6 +14,8 @@ from bwp_extractor.review import ReviewSession
 
 
 BATCHES = (
+    "cutin-review",
+    "cutin-review-alt",
     "spine-batch-main",
     "spine-batch-hero1",
     "spine-batch-hero2",
@@ -26,6 +28,8 @@ BATCHES = (
     "spine-multi-match-scenerio",
 )
 RESOURCE_ROOTS = {
+    "cutin-review": "animation-spine-hero1_20261222_041656",
+    "cutin-review-alt": "animation-spine-hero1_20261222_041656",
     "spine-batch-main": "animation-spine_20261222_134859",
     "spine-batch-hero1": "animation-spine-hero1_20261222_041656",
     "spine-batch-hero2": "animation-spine-hero2_20261222_041926",
