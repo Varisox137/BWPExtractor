@@ -195,7 +195,7 @@ class ReviewSession:
         self.candidate_index = max(0, min(self.candidate_index + delta, count - 1))
 
     def set_filter(self, value: str) -> None:
-        if value not in {"needs_review", "saved", "exact", "unsupported", "error", "all"}:
+        if value not in {"needs_review", "saved", "exact", "unsupported", "error", "misc", "all"}:
             raise ValueError(f"Invalid filter: {value}")
         self.filter = value
         self.index = 0
@@ -351,5 +351,5 @@ class ReviewSession:
             "selected": len(self.progress["selections"]),
             "remaining": sum(item["atlas"] not in self.progress["selections"] for item in self.items),
             "total": len(self.items),
-            **{name: counts[name] for name in ("needs_review", "exact", "unsupported", "error")},
+            **{name: counts[name] for name in ("needs_review", "exact", "unsupported", "error", "misc")},
         }

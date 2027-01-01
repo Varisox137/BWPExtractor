@@ -469,7 +469,19 @@ def test_review_status_includes_all_categories(tmp_path: Path):
         "exact": 1,
         "unsupported": 1,
         "error": 1,
+        "misc": 0,
     }
+
+
+def test_review_misc_filter_is_separate_from_needs_review(tmp_path: Path):
+    batch, resources = make_review_batch(tmp_path)
+    session = ReviewSession(batch, resources)
+    session.items[0]["status"] = "misc"
+
+    assert session.filtered_items == []
+    session.set_filter("misc")
+    assert session.selected_atlas == "aaaaaaaa"
+    assert session.status["misc"] == 1
 
 
 class TextVariable:

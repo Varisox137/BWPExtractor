@@ -75,7 +75,7 @@ class ReviewApp:
         left.pack_propagate(False)
         ttk.Label(left, text="Atlas", font=("Microsoft YaHei UI", 11, "bold")).pack(anchor="w")
         filters = ttk.Combobox(left, textvariable=self.filter_text, state="readonly",
-                               values=("needs_review", "saved", "exact", "unsupported", "error", "all"))
+                               values=("needs_review", "saved", "exact", "unsupported", "error", "misc", "all"))
         filters.pack(fill="x", pady=6)
         filters.bind("<<ComboboxSelected>>", lambda _: self.set_filter())
         search = ttk.Entry(left, textvariable=self.search_text)
@@ -170,7 +170,7 @@ class ReviewApp:
         summary = (
             f"已选 {status['selected']} · 未选 {status['remaining']} · 总计 {status['total']}"
             f" · needs_review {status['needs_review']} · exact {status['exact']}"
-            f" · unsupported {status['unsupported']} · error {status['error']}"
+            f" · unsupported {status['unsupported']} · error {status['error']} · misc {status.get('misc', 0)}"
         )
         shared = self.session.shared_exact
         if shared:
@@ -219,7 +219,7 @@ class ReviewApp:
         self.refresh()
 
     def cycle_filter(self) -> None:
-        values = ["needs_review", "saved", "exact", "unsupported", "error", "all"]
+        values = ["needs_review", "saved", "exact", "unsupported", "error", "misc", "all"]
         current = values.index(self.session.filter)
         self.filter_text.set(values[(current + 1) % len(values)])
         self.set_filter()
