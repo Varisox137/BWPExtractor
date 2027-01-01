@@ -146,6 +146,23 @@ def test_review_needs_review_excludes_only_saved_from_same_archive(tmp_path: Pat
     ]
 
 
+def test_review_needs_review_excludes_saved_from_numeric_batches(tmp_path: Path):
+    batch, resources = make_review_batch(tmp_path)
+    other = tmp_path / "all-numeric-hero1"
+    (other / "reports").mkdir(parents=True)
+    (other / "reports/summary.json").write_text(json.dumps({
+        "archive": "sample.npk", "pairs": [],
+    }), encoding="utf-8")
+    (other / "reports/review-progress.json").write_text(json.dumps({
+        "archive": "sample.npk",
+        "selections": {"aaaaaaaa": {"selected": "dddddddd", "selected_index": 0}},
+    }), encoding="utf-8")
+
+    session = ReviewSession(batch, resources)
+
+    assert session.filtered_items == []
+
+
 def test_review_items_use_natural_page_order(tmp_path: Path):
     batch, resources = make_review_batch(tmp_path)
     summary_path = batch / "reports/summary.json"

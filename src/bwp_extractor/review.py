@@ -103,9 +103,9 @@ class ReviewSession:
         return progress
 
     def _load_saved_usage(self) -> tuple[set[str], set[str]]:
-        batches = {self.batch}
-        for pattern in ("spine-batch-*", "spine-multi-match-*"):
-            batches.update(self.batch.parent.glob(pattern))
+        batches = {
+            path for path in self.batch.parent.iterdir() if path.is_dir()
+        }
         used = set()
         saved_atlases = set()
         for batch in batches:
