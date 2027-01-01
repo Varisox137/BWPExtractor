@@ -39,7 +39,7 @@
 
 已建立 `base00-review` 与 `base00-review-alt` 两个复核批次，使用 atlas region 与 skel slot 的覆盖率筛选主备候选，但仍需人工预览确认，不能直接标记 exact。
 
-扩展检查后，另有 84 个数字命名但尚未进入 saved/exact 的 atlas 组，已按 NPK 建立 `all-numeric-*` 与 `all-numeric-*-alt` 复核批次，统一生成匹配框架与候选。`scenerio` 没有新增遗漏组。
+扩展检查后，另有 84 个数字命名但尚未进入 saved/exact 的 atlas 组，已按 NPK 建立 `all-numeric-*` 与 `all-numeric-*-alt` 复核批次，统一生成匹配框架与候选。`scenerio` 没有新增遗漏组。skel 覆盖率计算仅取 NPK 索引最近的 32 个候选，原始候选列表不删减。
 
 ## 觉醒 cut-in 框架检查
 
