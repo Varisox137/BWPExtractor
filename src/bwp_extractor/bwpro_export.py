@@ -9,6 +9,7 @@ import threading
 
 from imageio_ffmpeg import get_ffmpeg_exe
 
+from bwp_extractor.animation_sheets import FRAME_PAGE_SIZE, write_sprite_sheet
 from bwp_extractor.output import OutputStore
 from bwp_extractor.review import ReviewSession
 
@@ -180,6 +181,16 @@ def select_field_track(names: list[str]) -> str:
     return next((name for name in ("battlestand", "idle1") if name in names), names[0])
 
 
+def select_cutin_track(names: list[str]) -> str | None:
+    for preferred in ("born_break", "born"):
+        if preferred in names:
+            return preferred
+    born = next((name for name in names if name.startswith("born_")), None)
+    if born is not None:
+        return born
+    return next((name for name in names if not is_loop_track(name)), None)
+
+
 def is_loop_track(name: str) -> bool:
     return name in {"battlestand", "idle1", "deck_idle", "idle"}
 
@@ -227,6 +238,87 @@ def _export_webm(viewer: Path, skel: Path, atlas: Path, animation: str, output: 
         raise RuntimeError(f"WebM missing or empty: {output}")
 
 
+def _export_frames(
+    viewer: Path,
+    skel: Path,
+    atlas: Path,
+    animation: str,
+    output_dir: Path,
+    environment: dict | None = None,
+) -> None:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run([
+        str(viewer), "export", str(skel), "--atlas", str(atlas),
+        "-f", "Frames", "-o", str(output_dir), "-a", animation,
+        "--fps", "30", "--fixed-view", FIXED_VIEW,
+        "--color", "#00000000", "--no-progress",
+    ], env=environment if environment is not None else _subprocess_env(), timeout=300, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"Spine frame export failed: {result.returncode}: {result.stderr or result.stdout or ''}")
+
+
+def _track_complete(root: Path, kind: str, track: dict) -> bool:
+    if track.get("file") != f"{kind}.webm":
+        return False
+    webm = root / track["file"]
+    if not webm.is_file() or webm.stat().st_size == 0:
+        return False
+    if not isinstance(track.get("name"), str) or not track["name"]:
+        return False
+    if not isinstance(track.get("loop"), bool) or track["loop"] != is_loop_track(track["name"]):
+        return False
+    if kind == "cutin" and track["loop"]:
+        return False
+    if track.get("fps") != 30 or track.get("source_rect") != [0, 0, 2048, 2048]:
+        return False
+    if kind == "field" and (track.get("target") != "art_window" or track.get("fit") != "cover"):
+        return False
+    width, height = track.get("frame_width"), track.get("frame_height")
+    if type(width) is not int or type(height) is not int or width <= 0 or height <= 0:
+        return False
+    if track.get("columns") != 4:
+        return False
+    pages, frames = track.get("pages"), track.get("frames")
+    if not isinstance(pages, list) or not isinstance(frames, list) or not frames:
+        return False
+    if track.get("frame_count") != len(frames):
+        return False
+    expected_page_count = (len(frames) + FRAME_PAGE_SIZE - 1) // FRAME_PAGE_SIZE
+    if len(pages) != expected_page_count:
+        return False
+    for page_index, page in enumerate(pages):
+        expected_file = f"{kind}.png" if page_index == 0 else f"{kind}-{page_index + 1:02d}.png"
+        start = page_index * FRAME_PAGE_SIZE
+        expected_frames = list(range(start, min(start + FRAME_PAGE_SIZE, len(frames))))
+        if not isinstance(page, dict) or page.get("page") != page_index:
+            return False
+        if page.get("file") != expected_file or page.get("frames") != expected_frames:
+            return False
+        sheet = root / expected_file
+        if not sheet.is_file() or sheet.stat().st_size == 0:
+            return False
+    if track.get("image") != pages[0].get("file"):
+        return False
+    for index, frame in enumerate(frames):
+        if not isinstance(frame, dict) or frame.get("index") != index:
+            return False
+        page_index, local_index = divmod(index, FRAME_PAGE_SIZE)
+        expected_rect = [
+            (local_index % 4) * width,
+            (local_index // 4) * height,
+            width,
+            height,
+        ]
+        frame_file = frame.get("file")
+        if not isinstance(frame_file, str) or Path(frame_file).name != frame_file or not frame_file.endswith(".png"):
+            return False
+        if frame.get("page") != page_index or frame.get("rect") != expected_rect:
+            return False
+        if frame.get("duration_ms") != 33:
+            return False
+    return True
+
+
 def _manifest_complete(path: Path) -> bool:
     document = _read_json(path, None)
     if not isinstance(document, dict) or document.get("schema_version") != 2:
@@ -237,18 +329,21 @@ def _manifest_complete(path: Path) -> bool:
         return False
     if document.get("crf") != 4:
         return False
-    if document.get("id") != path.parent.name or not document["id"].isdigit():
+    resource_id = document.get("id")
+    if not isinstance(resource_id, str) or resource_id != path.parent.name or not resource_id.isdigit():
         return False
     if not isinstance(document.get("source"), dict):
         return False
     tracks = document.get("tracks")
-    if not isinstance(tracks, dict) or set(tracks) != {"field"}:
+    if not isinstance(tracks, dict) or set(tracks) not in ({"field"}, {"field", "cutin"}):
         return False
-    track = tracks["field"]
-    if not isinstance(track, dict) or track.get("file") != "field.webm":
+    if not isinstance(tracks["field"], dict) or not _track_complete(path.parent, "field", tracks["field"]):
         return False
-    file = path.parent / "field.webm"
-    return file.is_file() and file.stat().st_size > 0
+    if "cutin" in tracks:
+        if document.get("cutin_status") != "exported":
+            return False
+        return isinstance(tracks["cutin"], dict) and _track_complete(path.parent, "cutin", tracks["cutin"])
+    return document.get("cutin_status") == "missing_cutin"
 
 
 def _replace_directory(temporary: Path, destination: Path) -> None:
@@ -288,12 +383,31 @@ def export_source(
         if candidate["signature"] == source.candidate
     )
     skel, atlas, _ = session._candidate_bundle()
-    field = select_field_track(_query_animations(session.viewer, skel, environment))
+    names = _query_animations(session.viewer, skel, environment)
+    field = select_field_track(names)
+    cutin = select_cutin_track(names)
     temporary = destination.with_name(f".{destination.name}.tmp")
     if temporary.exists():
         shutil.rmtree(temporary)
     try:
-        _export_webm(session.viewer, skel, atlas, field, temporary / "field.webm", environment)
+        selected_tracks = [("field", field)]
+        if cutin is not None:
+            selected_tracks.append(("cutin", cutin))
+        tracks = {}
+        for kind, animation in selected_tracks:
+            _export_webm(session.viewer, skel, atlas, animation, temporary / f"{kind}.webm", environment)
+            frames_dir = temporary / f"{kind}-frames"
+            _export_frames(session.viewer, skel, atlas, animation, frames_dir, environment)
+            sheet = write_sprite_sheet(frames_dir, kind, 30, is_loop_track(animation))
+            tracks[kind] = {
+                **sheet,
+                "name": animation,
+                "file": f"{kind}.webm",
+                "loop": is_loop_track(animation),
+            }
+            if kind == "field":
+                tracks[kind].update({"target": "art_window", "fit": "cover"})
+            shutil.rmtree(frames_dir)
         document = {
             "schema_version": 2,
             "pixel_format": "yuva420p",
@@ -302,17 +416,8 @@ def export_source(
             "crf": 4,
             "id": source.resource_id,
             "source": source.to_dict(),
-            "tracks": {
-                "field": {
-                    "name": field,
-                    "file": "field.webm",
-                    "loop": is_loop_track(field),
-                    "fps": 30,
-                    "source_rect": [0, 0, 2048, 2048],
-                    "target": "art_window",
-                    "fit": "cover",
-                },
-            },
+            "cutin_status": "exported" if cutin is not None else "missing_cutin",
+            "tracks": tracks,
         }
         OutputStore(temporary).write_json("animation.json", document)
         _replace_directory(temporary, destination)
@@ -369,9 +474,10 @@ def write_player_files(sources: list[AnimationSource], output_root: Path) -> Non
         entry = mapping.setdefault(source.resource_id, {
             "field": {"kind": "shikigami", "id": None},
             "card_art": {"kind": "card", "id": None},
+            "cutin": {"kind": "card", "id": None},
         })
         if isinstance(entry, dict):
-            entry.pop("cutin", None)
+            entry.setdefault("cutin", {"kind": "card", "id": None})
     store.write_json("id-map.json", mapping)
     store.write_bytes("index.html", _player_html().encode("utf-8"))
 
@@ -384,7 +490,8 @@ body{font-family:system-ui,"Microsoft YaHei",sans-serif;background:#10151d;color
 </style></head><body><main><h1>BWPro 动画预览</h1><p>点击“在场”播放。所有资源 ID 与 BWPro ID 的映射请编辑 <code>id-map.json</code>。</p><div id="player"></div><video id="video" controls playsinline preload="none"></video><script src="animations.js"></script><script>
 const root=document.getElementById('player'),video=document.getElementById('video');
 function play(item){video.src=`${item.id}/field.webm`;video.loop=!!item.tracks.field.loop;video.play();}
-for(const item of animations){const section=document.createElement('section');section.innerHTML=`<strong>${item.id}</strong> <small>${item.source.archive} · ${item.source.atlas}</small><br><button>在场</button>`;section.querySelector('button').onclick=()=>play(item);root.appendChild(section);}
+function playCutin(item){video.src=`${item.id}/cutin.webm`;video.loop=false;video.play();}
+for(const item of animations){const section=document.createElement('section');section.innerHTML=`<strong>${item.id}</strong> <small>${item.source.archive} · ${item.source.atlas}</small><br><button>在场</button>${item.tracks.cutin?'<button>Cut-in</button>':''}`;const buttons=section.querySelectorAll('button');buttons[0].onclick=()=>play(item);if(item.tracks.cutin){buttons[1].onclick=()=>playCutin(item);}root.appendChild(section);}
 </script></main></body></html>"""
 
 
@@ -408,7 +515,7 @@ def export_all(
     environment = _subprocess_env()
     local = threading.local()
 
-    def export_one(source: AnimationSource) -> tuple[str, str | None]:
+    def export_one(source: AnimationSource) -> tuple[str, str | None, str]:
         try:
             if not hasattr(local, "sessions"):
                 local.sessions = {}
@@ -424,31 +531,60 @@ def export_all(
                 force=force,
                 environment=environment,
             )
-            return result, None
+            document = _read_json(destination / source.resource_id / "animation.json", {})
+            cutin_status = document.get("cutin_status") if isinstance(document, dict) else None
+            if cutin_status not in {"exported", "missing_cutin"}:
+                tracks = document.get("tracks", {}) if isinstance(document, dict) else {}
+                cutin_status = "exported" if "cutin" in tracks else "missing_cutin"
+            return result, None, cutin_status
         except Exception as exc:
-            return "failed", f"{type(exc).__name__}: {exc}"
+            return "failed", f"{type(exc).__name__}: {exc}", "failed"
 
     succeeded = []
     results = []
     errors = []
     with ThreadPoolExecutor(max_workers=workers) as executor:
         outcomes = executor.map(export_one, sources)
-        for position, (source, (result, error)) in enumerate(zip(sources, outcomes), 1):
+        for position, (source, (result, error, cutin_status)) in enumerate(zip(sources, outcomes), 1):
             if result in {"exported", "skipped"}:
                 succeeded.append(source)
             if error is not None:
                 errors.append({"id": source.resource_id, "error": error})
-            results.append({"id": source.resource_id, "status": result})
+            results.append({"id": source.resource_id, "status": result, "cutin_status": cutin_status})
             if position % 25 == 0 or position == len(sources):
                 print(json.dumps({
                     "progress": position, "total": len(sources),
-                    "id": source.resource_id, "status": result,
+                    "id": source.resource_id, "status": result, "cutin_status": cutin_status,
                 }, ensure_ascii=False), flush=True)
     write_player_files(succeeded, destination)
     summary = {
         "succeeded": sum(result["status"] == "exported" for result in results),
         "skipped": sum(result["status"] == "skipped" for result in results),
         "failed": sum(result["status"] not in {"exported", "skipped"} for result in results),
+        "field": {
+            "exported": sum(result["status"] == "exported" for result in results),
+            "skipped": sum(result["status"] == "skipped" for result in results),
+            "missing": 0,
+            "failed": sum(result["status"] == "failed" for result in results),
+        },
+        "cutin": {
+            "exported": sum(
+                result["status"] == "exported" and result["cutin_status"] == "exported"
+                for result in results
+            ),
+            "skipped": sum(
+                result["status"] == "skipped" and result["cutin_status"] == "exported"
+                for result in results
+            ),
+            "missing": sum(result["cutin_status"] == "missing_cutin" for result in results),
+            "failed": sum(result["status"] == "failed" for result in results),
+        },
+        "sprite_sheet": {
+            "exported": sum(result["status"] == "exported" for result in results),
+            "skipped": sum(result["status"] == "skipped" for result in results),
+            "missing": 0,
+            "failed": sum(result["status"] == "failed" for result in results),
+        },
         "errors": errors,
         "skipped_sources": list(collection.skipped),
         "duplicates": [

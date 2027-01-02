@@ -1,3 +1,4 @@
+from copy import deepcopy
 import json
 from pathlib import Path
 import runpy
@@ -5,10 +6,14 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
+from bwp_extractor.animation_sheets import write_sprite_sheet
+import bwp_extractor.bwpro_export as export_module
 from bwp_extractor.bwpro_export import (
     AnimationSource,
     SourceCollection,
+    _manifest_complete,
     collect_animation_sources,
     export_all,
     export_source,
@@ -17,6 +22,12 @@ from bwp_extractor.bwpro_export import (
     select_field_track,
     write_player_files,
 )
+
+
+def make_frames(directory: Path) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    for index in (1, 2):
+        Image.new("RGBA", (2, 3), (index, 0, 0, 255)).save(directory / f"{index}.png")
 
 
 def test_collect_saved_exact_duplicates_and_non_numeric(tmp_path: Path):
@@ -113,6 +124,12 @@ def test_animation_name_parsing_and_track_preferences():
     assert select_field_track(names) == "battlestand"
     assert select_field_track(["born_break", "born", "idle1"]) == "idle1"
     assert select_field_track(["other"]) == "other"
+    assert export_module.select_cutin_track(["born_other", "born", "born_break"]) == "born_break"
+    assert export_module.select_cutin_track(["born_other", "born"]) == "born"
+    assert export_module.select_cutin_track(["born_other", "born_alt"]) == "born_other"
+    assert export_module.select_cutin_track(["battlestand", "attack", "idle1"]) == "attack"
+    assert export_module.select_cutin_track(["battlestand", "idle1", "deck_idle", "idle"]) is None
+    assert export_module.select_cutin_track([]) is None
 
 
 def test_export_source_writes_webm_and_player_files(tmp_path: Path):
@@ -139,11 +156,13 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
         if "query" in command:
             return SimpleNamespace(returncode=0, stdout="Name\tDuration\nborn_break\t2\nbattlestand\t3\n")
         output = Path(command[command.index("-o") + 1])
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_bytes(b"webm")
+        if command[command.index("-f") + 1] == "Frames":
+            make_frames(output)
+        else:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(b"webm")
         return SimpleNamespace(returncode=0)
 
-    import bwp_extractor.bwpro_export as export_module
     original_run = export_module.subprocess.run
     original_env = export_module._subprocess_env
     export_module.subprocess.run = fake_run
@@ -157,15 +176,27 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
 
     assert result == "exported"
     assert session.candidate_index == 1
-    assert not (tmp_path / "out/28105/cutin.webm").exists()
     assert (tmp_path / "out/28105/field.webm").read_bytes() == b"webm"
+    assert (tmp_path / "out/28105/cutin.webm").read_bytes() == b"webm"
+    assert (tmp_path / "out/28105/field.png").is_file()
+    assert (tmp_path / "out/28105/cutin.png").is_file()
     exports = [command for command in commands if "export" in command]
-    assert len(exports) == 1
-    assert exports[0][exports[0].index("--fixed-view") + 1] == "w=2048,h=2048,x=0,y=0,s=2"
-    assert exports[0][exports[0].index("--ff-pixfmt") + 1] == "yuva420p"
-    assert exports[0][exports[0].index("--color") + 1] == "#00000000"
-    assert "-crf 4" in exports[0][exports[0].index("--ff-args") + 1]
-    assert len(environments) == 2
+    webms = [command for command in exports if command[command.index("-f") + 1] == "Custom"]
+    frames = [command for command in exports if command[command.index("-f") + 1] == "Frames"]
+    assert len(webms) == 2
+    assert len(frames) == 2
+    assert {command[command.index("-a") + 1] for command in webms} == {"battlestand", "born_break"}
+    assert {command[command.index("-a") + 1] for command in frames} == {"battlestand", "born_break"}
+    for command in exports:
+        assert command[command.index("--fixed-view") + 1] == "w=2048,h=2048,x=0,y=0,s=2"
+        assert command[command.index("--color") + 1] == "#00000000"
+    for command in webms:
+        assert command[command.index("--ff-pixfmt") + 1] == "yuva420p"
+        assert "-crf 4" in command[command.index("--ff-args") + 1]
+    for command in frames:
+        assert command[command.index("--fps") + 1] == "30"
+        assert "--no-progress" in command
+    assert len(environments) == 5
     assert all(item is environment for item in environments)
     document = json.loads((tmp_path / "out/28105/animation.json").read_text(encoding="utf-8"))
     assert document["schema_version"] == 2
@@ -173,10 +204,26 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     assert document["view_size"] == [2048, 2048]
     assert document["view_scale"] == 2
     assert document["crf"] == 4
-    assert set(document["tracks"]) == {"field"}
-    assert document["tracks"]["field"]["name"] == "battlestand"
-    assert document["tracks"]["field"]["source_rect"] == [0, 0, 2048, 2048]
-    assert document["tracks"]["field"]["target"] == "art_window"
+    assert document["cutin_status"] == "exported"
+    assert set(document["tracks"]) == {"field", "cutin"}
+    field = document["tracks"]["field"]
+    assert field["name"] == "battlestand"
+    assert field["file"] == "field.webm"
+    assert field["image"] == "field.png"
+    assert field["frame_count"] == 2
+    assert field["loop"] is True
+    assert field["fps"] == 30
+    assert field["source_rect"] == [0, 0, 2048, 2048]
+    assert field["target"] == "art_window"
+    assert field["fit"] == "cover"
+    cutin = document["tracks"]["cutin"]
+    assert cutin["name"] == "born_break"
+    assert cutin["file"] == "cutin.webm"
+    assert cutin["image"] == "cutin.png"
+    assert cutin["frame_count"] == 2
+    assert cutin["loop"] is False
+    assert cutin["fps"] == 30
+    assert cutin["source_rect"] == [0, 0, 2048, 2048]
     assert export_source(source, session, tmp_path / "out") == "skipped"
 
     write_player_files([source], tmp_path / "out")
@@ -196,11 +243,10 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     )
     write_player_files([source, second], tmp_path / "out")
     updated = json.loads(mapping.read_text(encoding="utf-8"))
-    assert "cutin" not in updated["28105"]
+    assert updated["28105"]["cutin"] == custom["28105"]["cutin"]
     assert updated["28105"]["field"] == custom["28105"]["field"]
     assert updated["28105"]["card_art"] == custom["28105"]["card_art"]
-    assert "25805" in updated
-    assert "cutin" not in updated["25805"]
+    assert updated["25805"]["cutin"] == {"kind": "card", "id": None}
     (tmp_path / "out/index.html").write_text("custom-player", encoding="utf-8")
     (tmp_path / "out/animations.json").write_text(json.dumps([
         {"id": 123}, {"id": "28105"},
@@ -210,8 +256,106 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     assert all("archive" in document["source"] for document in documents)
     player = (tmp_path / "out/index.html").read_text(encoding="utf-8")
     assert player != "custom-player"
-    assert "Cut-in" not in player
-    assert "cutin.webm" not in player
+    assert "Cut-in" in player
+    assert "cutin.webm" in player
+    assert "video.loop=false" in player
+
+
+def test_export_source_marks_missing_cutin(tmp_path: Path):
+    source = AnimationSource(
+        tmp_path / "batch", "sample.npk", "aaaaaaaa", "skel", "cccccccc", 0, "28105.png", "saved",
+    )
+    skel = tmp_path / "skel.skel"
+    atlas = tmp_path / "atlas.atlas"
+    commands = []
+    session = SimpleNamespace(
+        viewer=tmp_path / "viewer.exe",
+        filtered_items=[{"atlas": "aaaaaaaa"}],
+        current={"candidates": [{"signature": "cccccccc"}]},
+        index=0,
+        candidate_index=0,
+        set_filter=lambda _value: None,
+        _candidate_bundle=lambda: (skel, atlas, "28105"),
+    )
+
+    def fake_run(command, **kwargs):
+        commands.append(command)
+        if "query" in command:
+            return SimpleNamespace(returncode=0, stdout="Name\tDuration\nbattlestand\t3\n")
+        output = Path(command[command.index("-o") + 1])
+        if command[command.index("-f") + 1] == "Frames":
+            make_frames(output)
+        else:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(b"webm")
+        return SimpleNamespace(returncode=0)
+
+    original_run = export_module.subprocess.run
+    export_module.subprocess.run = fake_run
+    try:
+        result = export_source(source, session, tmp_path / "out", environment={})
+    finally:
+        export_module.subprocess.run = original_run
+
+    assert result == "exported"
+    root = tmp_path / "out/28105"
+    assert (root / "field.webm").is_file()
+    assert (root / "field.png").is_file()
+    assert not (root / "cutin.webm").exists()
+    assert not (root / "cutin.png").exists()
+    document = json.loads((root / "animation.json").read_text(encoding="utf-8"))
+    assert document["cutin_status"] == "missing_cutin"
+    assert set(document["tracks"]) == {"field"}
+    assert {command[command.index("-a") + 1] for command in commands if "export" in command} == {"battlestand"}
+    assert export_source(source, session, tmp_path / "out") == "skipped"
+
+
+def test_export_source_rejects_incomplete_sprite_sheet(tmp_path: Path):
+    source = AnimationSource(
+        tmp_path / "batch", "sample.npk", "aaaaaaaa", "skel", "cccccccc", 0, "28105.png", "saved",
+    )
+    skel = tmp_path / "skel.skel"
+    atlas = tmp_path / "atlas.atlas"
+    session = SimpleNamespace(
+        viewer=tmp_path / "viewer.exe",
+        filtered_items=[{"atlas": "aaaaaaaa"}],
+        current={"candidates": [{"signature": "cccccccc"}]},
+        index=0,
+        candidate_index=0,
+        set_filter=lambda _value: None,
+        _candidate_bundle=lambda: (skel, atlas, "28105"),
+    )
+    root = tmp_path / "out/28105"
+    root.mkdir(parents=True)
+    original_manifest = b'{"schema_version": 2, "id": "28105", "original": true}'
+    (root / "animation.json").write_bytes(original_manifest)
+    (root / "field.webm").write_bytes(b"original")
+
+    def fake_run(command, **kwargs):
+        if "query" in command:
+            return SimpleNamespace(returncode=0, stdout="Name\tDuration\nborn_break\t2\nbattlestand\t3\n")
+        output = Path(command[command.index("-o") + 1])
+        if command[command.index("-f") + 1] == "Frames":
+            if command[command.index("-a") + 1] == "battlestand":
+                make_frames(output)
+            else:
+                output.mkdir(parents=True, exist_ok=True)
+        else:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(b"new-webm")
+        return SimpleNamespace(returncode=0)
+
+    original_run = export_module.subprocess.run
+    export_module.subprocess.run = fake_run
+    try:
+        with pytest.raises(ValueError, match="contains no PNG frames"):
+            export_source(source, session, tmp_path / "out", force=True, environment={})
+    finally:
+        export_module.subprocess.run = original_run
+
+    assert (root / "animation.json").read_bytes() == original_manifest
+    assert (root / "field.webm").read_bytes() == b"original"
+    assert not (tmp_path / "out/.28105.tmp").exists()
 
 
 def test_loop_track_classification_and_metadata_migration(tmp_path: Path):
@@ -271,10 +415,13 @@ def test_export_source_validates_manifest_and_atomic_failure(tmp_path: Path):
     def fake_run(command, **kwargs):
         calls.append(command)
         if "query" in command:
-            return SimpleNamespace(returncode=0, stdout="Name\tDuration\nborn\t1\n")
+            return SimpleNamespace(returncode=0, stdout="Name\tDuration\nbattlestand\t1\n")
         output = Path(command[command.index("-o") + 1])
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_bytes(b"new-webm")
+        if command[command.index("-f") + 1] == "Frames":
+            make_frames(output)
+        else:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(b"new-webm")
         return SimpleNamespace(returncode=0)
 
     try:
@@ -314,6 +461,59 @@ def test_export_source_validates_manifest_and_atomic_failure(tmp_path: Path):
 
     assert (tmp_path / "out/28105/animation.json").read_bytes() == before
     assert not (tmp_path / "out/.28105.tmp").exists()
+
+
+def test_manifest_complete_validates_multipage_sprite_sheets(tmp_path: Path):
+    root = tmp_path / "28105"
+    frames_dir = root / "raw"
+    frames_dir.mkdir(parents=True)
+    for index in range(17):
+        Image.new("RGBA", (2, 3), (index, 0, 0, 255)).save(frames_dir / f"{index}.png")
+    sheet = write_sprite_sheet(frames_dir, "field", 30, True)
+    (root / "field.webm").write_bytes(b"webm")
+    document = {
+        "schema_version": 2,
+        "pixel_format": "yuva420p",
+        "view_size": [2048, 2048],
+        "view_scale": 2,
+        "crf": 4,
+        "id": "28105",
+        "source": {"archive": "sample.npk"},
+        "cutin_status": "missing_cutin",
+        "tracks": {
+            "field": {
+                **sheet,
+                "name": "battlestand",
+                "file": "field.webm",
+                "target": "art_window",
+                "fit": "cover",
+            },
+        },
+    }
+    manifest = root / "animation.json"
+    manifest.write_text(json.dumps(document), encoding="utf-8")
+
+    assert _manifest_complete(manifest)
+    legacy = deepcopy(document)
+    legacy["tracks"]["field"] = {"name": "battlestand", "file": "field.webm"}
+    manifest.write_text(json.dumps(legacy), encoding="utf-8")
+    assert not _manifest_complete(manifest)
+
+    for case in ("page_file", "page_number", "frame_count", "frame_page", "rect"):
+        invalid = deepcopy(document)
+        field = invalid["tracks"]["field"]
+        if case == "page_file":
+            field["pages"][1]["file"] = "missing.png"
+        elif case == "page_number":
+            field["pages"][1]["page"] = 0
+        elif case == "frame_count":
+            field["frame_count"] = 16
+        elif case == "frame_page":
+            field["frames"][16]["page"] = 0
+        else:
+            field["frames"][0]["rect"] = [2, 0, 2, 3]
+        manifest.write_text(json.dumps(invalid), encoding="utf-8")
+        assert not _manifest_complete(manifest), case
 
 
 def test_export_all_isolates_workers_and_preserves_result_order(tmp_path: Path):
@@ -361,6 +561,10 @@ def test_export_all_isolates_workers_and_preserves_result_order(tmp_path: Path):
             release_first.set()
         if source.resource_id == "3":
             raise ValueError("bad source")
+        root = _destination / source.resource_id
+        root.mkdir(parents=True, exist_ok=True)
+        cutin_status = "missing_cutin" if source.resource_id == "2" else "exported"
+        (root / "animation.json").write_text(json.dumps({"cutin_status": cutin_status}), encoding="utf-8")
         return "skipped" if source.resource_id == "2" else "exported"
 
     try:
@@ -387,9 +591,13 @@ def test_export_all_isolates_workers_and_preserves_result_order(tmp_path: Path):
     assert completion_order.index("2") < completion_order.index("1")
     assert [item["id"] for item in summary["results"]] == ["1", "2", "3"]
     assert [item["status"] for item in summary["results"]] == ["exported", "skipped", "failed"]
+    assert [item["cutin_status"] for item in summary["results"]] == ["exported", "missing_cutin", "failed"]
     assert summary["succeeded"] == 1
     assert summary["skipped"] == 1
     assert summary["failed"] == 1
+    assert summary["field"] == {"exported": 1, "skipped": 1, "missing": 0, "failed": 1}
+    assert summary["cutin"] == {"exported": 1, "skipped": 0, "missing": 1, "failed": 1}
+    assert summary["sprite_sheet"] == {"exported": 1, "skipped": 1, "missing": 0, "failed": 1}
     assert summary["errors"] == [{"id": "3", "error": "ValueError: bad source"}]
     assert [source.resource_id for source in player_sources] == ["1", "2"]
     with pytest.raises(ValueError, match="workers must be positive"):
