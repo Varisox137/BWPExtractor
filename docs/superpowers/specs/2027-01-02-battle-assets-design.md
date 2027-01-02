@@ -73,9 +73,9 @@ battle-assets/
 
 解析 plist 的 `frames` 与 `metadata`：
 
-- `textureRect` 使用原始纹理坐标，支持 `textureRotated`；
-- 每帧先按矩形裁剪，旋转帧转回未旋转方向；
-- 再按 `spriteOffset`、`spriteSize` 与 `spriteSourceSize` 放回逻辑画布；
+- `textureRect` 使用原始纹理坐标；`textureRotated=true` 时先交换裁剪宽高，再逆时针旋转 90°，还原后必须等于 `spriteSize`；
+- `spriteOffset` 按未裁剪中心到裁剪中心的位移换算：left=(source_width-sprite_width)/2+offset_x，top=(source_height-sprite_height)/2-offset_y；
+- 再按换算后的左上角与 `spriteSourceSize` 放回逻辑画布，RGBA 直接复制，不以 sprite 自身作为二次 alpha mask；
 - 同一动画所有帧使用统一逻辑画布，不能逐帧按非透明 bbox 改变构图；
 - 保留 alpha，不沿用式神动画的 unpremultiply、固定视窗或固定缩放参数。
 

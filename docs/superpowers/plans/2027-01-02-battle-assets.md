@@ -39,9 +39,9 @@ from bwp_extractor.texture_packer import parse_texture_atlas, render_packed_fram
 
 PLIST = b'''<?xml version="1.0"?><plist><dict>
 <key>frames</key><dict><key>demo.png</key><dict>
-<key>spriteOffset</key><string>{2,3}</string>
-<key>spriteSize</key><string>{2,2}</string>
-<key>spriteSourceSize</key><string>{5,6}</string>
+<key>spriteOffset</key><string>{1,-1}</string>
+<key>spriteSize</key><string>{2,3}</string>
+<key>spriteSourceSize</key><string>{6,7}</string>
 <key>textureRect</key><string>{{7,11},{2,3}}</string>
 <key>textureRotated</key><true/>
 </dict></dict>
@@ -56,19 +56,19 @@ def test_parse_and_render_rotated_frame():
     assert frame.name == "demo.png"
     assert frame.rect == (7, 11, 2, 3)
     assert frame.rotated is True
-    assert frame.offset == (2, 3)
-    assert frame.size == (2, 2)
-    assert frame.source_size == (5, 6)
+    assert frame.offset == (1, -1)
+    assert frame.size == (2, 3)
+    assert frame.source_size == (6, 7)
     assert atlas.texture_name == "demo.png"
     assert atlas.texture_size == (20, 20)
 
     texture = Image.new("RGBA", (20, 20), (0, 0, 0, 0))
-    texture.putpixel((7, 11), (255, 0, 0, 255))
+    texture.putpixel((7, 11), (200, 100, 50, 128))
     texture.putpixel((8, 13), (0, 255, 0, 255))
     result = render_packed_frame(texture, frame)
-    assert result.size == (5, 6)
-    assert result.getpixel((2, 4)) == (255, 0, 0, 255)
-    assert result.getpixel((4, 3)) == (0, 255, 0, 255)
+    assert result.size == (6, 7)
+    assert result.getpixel((3, 4)) == (200, 100, 50, 128)
+    assert result.getpixel((5, 3)) == (0, 255, 0, 255)
     assert result.getpixel((0, 0)) == (0, 0, 0, 0)
 ```
 
@@ -86,13 +86,16 @@ Expected: FAIL，提示无法导入 `bwp_extractor.texture_packer`。
 ```python
 def render_packed_frame(texture, frame):
     x, y, width, height = frame.rect
-    sprite = texture.crop((x, y, x + width, y + height))
+    crop_width, crop_height = (height, width) if frame.rotated else (width, height)
+    sprite = texture.crop((x, y, x + crop_width, y + crop_height))
     if frame.rotated:
         sprite = sprite.transpose(Image.Transpose.ROTATE_90)
     if sprite.size != frame.size:
         raise ValueError(f"Packed sprite size mismatch: {frame.name}")
+    left = round((frame.source_size[0] - frame.size[0]) / 2 + frame.offset[0])
+    top = round((frame.source_size[1] - frame.size[1]) / 2 - frame.offset[1])
     canvas = Image.new("RGBA", frame.source_size, (0, 0, 0, 0))
-    canvas.paste(sprite, frame.offset, sprite)
+    canvas.paste(sprite, (left, top))
     return canvas
 ```
 
@@ -143,11 +146,11 @@ assert asset["fps"] == 24
 assert asset["loop"] is True
 assert asset["animated"] is True
 assert asset["image"] == "sheet.png"
-assert asset["frame_width"] == 5
-assert asset["frame_height"] == 6
+assert asset["frame_width"] == 6
+assert asset["frame_height"] == 7
 assert asset["columns"] == 1
 assert asset["frame_count"] == 1
-assert asset["frames"][0]["rect"] == [0, 0, 5, 6]
+assert asset["frames"][0]["rect"] == [0, 0, 6, 7]
 assert result["status"] == "exported"
 ```
 
