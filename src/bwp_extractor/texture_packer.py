@@ -31,7 +31,7 @@ class PackedFrame:
     name: str
     rect: tuple[int, int, int, int]
     rotated: bool
-    offset: tuple[int, int]
+    offset: tuple[float, float]
     size: tuple[int, int]
     source_size: tuple[int, int]
 
@@ -68,10 +68,14 @@ def _convert_xml(element):
 def _parse_numbers(value, count):
     if not isinstance(value, str):
         raise ValueError("Expected a point or rectangle string")
-    numbers = re.findall(r"-?\d+", value)
+    numbers = re.findall(r"-?\d+(?:\.\d+)?", value)
     if len(numbers) != count:
         raise ValueError(f"Expected {count} numbers, got {len(numbers)}")
-    return tuple(int(number) for number in numbers)
+    parsed = []
+    for number in numbers:
+        parsed_number = float(number)
+        parsed.append(int(parsed_number) if parsed_number.is_integer() else parsed_number)
+    return tuple(parsed)
 
 
 def parse_texture_atlas(data: bytes) -> TextureAtlas:

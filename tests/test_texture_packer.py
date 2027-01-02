@@ -45,6 +45,32 @@ def test_parse_and_render_rotated_frame():
     assert result.getpixel((0, 0)) == (0, 0, 0, 0)
 
 
+def test_parse_and_render_fractional_offset_preserves_geometry():
+    plist = PLIST.replace(
+        b"<key>spriteOffset</key><string>{1,-1}</string>",
+        b"<key>spriteOffset</key><string>{17.5,0}</string>",
+    ).replace(
+        b"<key>spriteSourceSize</key><string>{6,7}</string>",
+        b"<key>spriteSourceSize</key><string>{44,30}</string>",
+    )
+
+    atlas = parse_texture_atlas(plist)
+    frame = atlas.frames[0]
+    result = render_packed_frame(make_texture(), frame)
+
+    assert frame.offset == (17.5, 0)
+    assert frame.rect == (7, 11, 2, 3)
+    assert frame.size == (2, 3)
+    assert frame.source_size == (44, 30)
+    assert all(
+        isinstance(value, int)
+        for value in (*frame.rect, *frame.size, *frame.source_size)
+    )
+    assert result.size == (44, 30)
+    assert result.getpixel((38, 16)) == (200, 100, 50, 128)
+    assert result.getpixel((39, 15)) == (0, 255, 0, 255)
+
+
 def test_render_unrotated_frame_does_not_swap_dimensions():
     plist = PLIST.replace(b"<true/>", b"<false/>")
     frame = parse_texture_atlas(plist).frames[0]
