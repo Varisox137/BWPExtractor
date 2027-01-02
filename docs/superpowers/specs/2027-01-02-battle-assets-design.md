@@ -46,6 +46,7 @@ battle-assets/
 - `player_frames`
 - `turn_start`
 - `battle_themes`
+- `cardbacks`
 
 每条索引记录保留 `name`、`category`、`source_archive`、`source_entry`、`metadata_path`、`texture_references`、`frame_count`、`status` 和 `notes`。`status` 只允许 `indexed`、`exported`、`unresolved`、`unsupported`。未确认对应关系的条目必须为 `unresolved`，不能伪造原始路径。
 
@@ -53,7 +54,7 @@ battle-assets/
 
 ## 命名约定
 
-类别名、代码标识和资源目录以 BWPro `docs/terminology.md` 为准：鬼火使用 `orb`，出击加成使用 `assault_boosts`，回合开始播报使用视觉事件 `turn_start`，灵咒使用 `invocations`，牌手头像框归入 `player_frames`。原始资源名（如 `friends_battle_fire_partical_02`）仅作为来源标识保留，不用它反向创造 BWPro 术语。回合结束按钮在主题与布局元数据中使用 `end_turn`。
+类别名、代码标识和资源目录以 BWPro `docs/terminology.md` 为准：鬼火使用 `orb`，出击加成使用 `assault_boosts`，回合开始播报使用视觉事件 `turn_start`，灵咒使用 `invocations`，牌手头像框归入 `player_frames`。原始资源名（如 `friends_battle_fire_partical_02`）仅作为来源标识保留，不用它反向创造 BWPro 术语。回合结束按钮在主题与布局元数据中使用 `end_turn`。卡背与动态卡背统一归入 `cardbacks`，与 BWPro GUI 的 `cardbacks/` 资源目录一致，并以 `animated: true/false` 区分动态与静态。
 
 ## 索引与分类
 
@@ -82,7 +83,7 @@ battle-assets/
 
 ## 后续阶段
 
-第二期沿用相同结构扩展到灵咒、出击加成、头像框、更多播报和对战主题。粒子 XML 与材质 JSON 先保存配置和纹理依赖；通用 NeoX 粒子渲染器单独设计，不用简单帧拼接冒充所有粒子效果。
+第二期沿用相同结构扩展到灵咒、出击加成、头像框、更多播报、对战主题，以及卡背和动态卡背。静态卡背输出 PNG 与来源元数据，动态卡背输出 sprite sheet、帧清单和预览 WebM；只有 confirmed 的动态关系才设置 `animated: true`。粒子 XML 与材质 JSON 先保存配置和纹理依赖；通用 NeoX 粒子渲染器单独设计，不用简单帧拼接冒充所有粒子效果。
 
 关联文档 `docs/animation-cutin-export-requirements.md` 规定的既有 `bwpro-animations` field/cut-in 轨道补全和 sprite sheet 输出是独立后续工作，不以本期对局 UI 资源替代。本期复用其“WebM 仅供预览、sprite sheet 用于正式播放、固定帧矩形、未映射不启用”的兼容原则；代码轨道名使用 `cutin`。
 
@@ -94,5 +95,5 @@ battle-assets/
 - 两个样例的帧数分别为 9 和 plist 实际帧数；所有 PNG 均可解码，WebM 可完整解码且含 alpha。
 - 联系表同时展示原始裁剪帧与逻辑画布，检查旋转、错位和拉伸。
 - sprite sheet 的页号、列数、固定帧矩形与 `asset.json` 一致，正式播放不依赖 WebM 解码。
-- `index.json` 六个固定类别齐全，所有未解析项都有来源和原因。
+- `index.json` 七个固定类别齐全，所有未解析项都有来源和原因。
 - 全量 `pytest` 与 `git diff --check` 通过。
