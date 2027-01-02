@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from bwp_extractor.texture_packer import parse_texture_atlas, render_packed_frame
 
@@ -28,6 +28,24 @@ class Sample:
     metadata: str
     texture: str
     loop: bool
+
+
+SAMPLES = (
+    Sample(
+        "orb",
+        "friends_battle_fire_partical_02",
+        "1b3bd23c.text",
+        "f353c292.png",
+        True,
+    ),
+    Sample(
+        "turn_start",
+        "common_roundlight_hilai_1",
+        "84a83a27.text",
+        "9af0d477.png",
+        False,
+    ),
+)
 
 
 def classify_resource(name: str) -> str | None:
@@ -103,6 +121,40 @@ def build_battle_index(gui_root: Path, exported: set[str]) -> dict:
             }
         )
     return index
+
+
+def write_contact_sheet(results: list[dict], destination: Path) -> None:
+    padding = 8
+    label_width = 280
+    tile_width = 120
+    tile_height = 120
+    row_height = 152
+    frame_total = max(
+        (len(result["frame_paths"]) for result in results), default=0
+    )
+    width = label_width + padding + max(1, frame_total) * (tile_width + padding)
+    height = padding + max(1, len(results)) * row_height
+    contact_sheet = Image.new("RGB", (width, height), (24, 24, 24))
+    draw = ImageDraw.Draw(contact_sheet)
+
+    for row, result in enumerate(results):
+        row_y = padding + row * row_height
+        label = (
+            f"{result['name']}\n{result['category']}\n"
+            f"frames={result['frame_count']} fps={result['fps']} "
+            f"loop={result['loop']}"
+        )
+        draw.multiline_text((padding, row_y + padding), label, fill="white", spacing=4)
+        for column, frame_path in enumerate(result["frame_paths"]):
+            with Image.open(frame_path) as source:
+                frame = source.convert("RGBA")
+            frame.thumbnail((tile_width, tile_height))
+            x = label_width + padding + column * (tile_width + padding)
+            y = row_y + padding + (tile_height - frame.height) // 2
+            contact_sheet.paste(frame, (x, y), frame)
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    contact_sheet.save(destination)
 
 
 def export_sample(

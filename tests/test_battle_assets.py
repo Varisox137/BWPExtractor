@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import runpy
 
 import pytest
 from PIL import Image
@@ -10,6 +11,7 @@ from bwp_extractor.battle_assets import (
     build_battle_index,
     classify_resource,
     export_sample,
+    write_contact_sheet,
 )
 
 
@@ -64,6 +66,26 @@ def make_texture(path: Path) -> None:
 def make_archive(root: Path) -> Path:
     archive = root / "raw/gui.npk"
     archive.mkdir(parents=True)
+    return archive
+
+
+def make_sample_archive(root: Path) -> Path:
+    archive = make_archive(root)
+    samples = (
+        (
+            "1b3bd23c.text",
+            "f353c292.png",
+            "friends_battle_fire_partical_02",
+        ),
+        ("84a83a27.text", "9af0d477.png", "common_roundlight_hilai_1"),
+    )
+    for metadata, texture, logical_name in samples:
+        plist = PLIST.replace(
+            b"<string>texture.png</string>",
+            f"<string>{logical_name}.png</string>".encode(),
+        )
+        (archive / metadata).write_bytes(plist)
+        make_texture(archive / texture)
     return archive
 
 
@@ -348,3 +370,116 @@ def test_export_sample_encoding_failure_leaves_no_success_report(tmp_path):
         export_sample(sample, gui_root, tmp_path / "output", failing_ffmpeg)
 
     assert not (tmp_path / "output/orb/demo/asset.json").exists()
+
+
+def test_write_contact_sheet_reopens_with_positive_dimensions(tmp_path):
+    frames_dir = tmp_path / "frames"
+    frames_dir.mkdir()
+    frame_paths = []
+    for index, color in enumerate(((255, 0, 0, 255), (0, 255, 0, 128))):
+        frame_path = frames_dir / f"{index}.png"
+        Image.new("RGBA", (12, 8), color).save(frame_path)
+        frame_paths.append(str(frame_path))
+    destination = tmp_path / "reports/contact-sheet.png"
+
+    write_contact_sheet(
+        [
+            {
+                "name": "demo",
+                "category": "orb",
+                "frame_count": 2,
+                "frame_paths": frame_paths,
+                "fps": 24,
+                "loop": True,
+            }
+        ],
+        destination,
+    )
+
+    with Image.open(destination) as contact_sheet:
+        contact_sheet.load()
+        assert contact_sheet.format == "PNG"
+        assert contact_sheet.width > 0
+        assert contact_sheet.height > 0
+
+
+def test_battle_assets_cli_exports_samples_and_writes_reports(tmp_path, monkeypatch):
+    main = runpy.run_path("scripts/export_battle_assets.py")["main"]
+    gui_root = tmp_path / "gui"
+    make_sample_archive(gui_root)
+    output_root = tmp_path / "output"
+    commands = []
+
+    def fake_run(command, check):
+        assert check is True
+        assert command[0] == "ffmpeg-from-test"
+        commands.append(command)
+        Path(command[-1]).touch()
+
+    monkeypatch.setitem(main.__globals__, "get_ffmpeg_exe", lambda: "ffmpeg-from-test")
+    monkeypatch.setattr(main.__globals__["subprocess"], "run", fake_run)
+
+    exit_code = main(
+        ["--gui-root", str(gui_root), "--output", str(output_root)]
+    )
+
+    assert exit_code == 0
+    assert len(commands) == 2
+    report = json.loads(
+        (output_root / "reports/export.json").read_text(encoding="utf-8")
+    )
+    assert report["exported"] == 2
+    assert report["failed"] == 0
+    assert [
+        (result["name"], result["status"], result["frame_count"], result["fps"])
+        for result in report["results"]
+    ] == [
+        ("friends_battle_fire_partical_02", "exported", 1, 24),
+        ("common_roundlight_hilai_1", "exported", 1, 24),
+    ]
+    index = json.loads((output_root / "index.json").read_text(encoding="utf-8"))
+    assert index["orb"][0]["status"] == "exported"
+    assert index["turn_start"][0]["status"] == "exported"
+    with Image.open(output_root / "reports/contact-sheet.png") as contact_sheet:
+        contact_sheet.load()
+        assert contact_sheet.width > 0
+        assert contact_sheet.height > 0
+
+
+def test_battle_assets_cli_records_failures_and_returns_one(tmp_path, monkeypatch):
+    main = runpy.run_path("scripts/export_battle_assets.py")["main"]
+    gui_root = tmp_path / "gui"
+    make_sample_archive(gui_root)
+    output_root = tmp_path / "output"
+
+    def fake_run(command, check):
+        assert check is True
+        if "friends_battle_fire_partical_02" in command[-1]:
+            raise OSError("encoder unavailable")
+        Path(command[-1]).touch()
+
+    monkeypatch.setitem(main.__globals__, "get_ffmpeg_exe", lambda: "ffmpeg-from-test")
+    monkeypatch.setattr(main.__globals__["subprocess"], "run", fake_run)
+
+    exit_code = main(
+        ["--gui-root", str(gui_root), "--output", str(output_root)]
+    )
+
+    assert exit_code == 1
+    report = json.loads(
+        (output_root / "reports/export.json").read_text(encoding="utf-8")
+    )
+    assert report["exported"] == 1
+    assert report["failed"] == 1
+    assert [
+        (result["name"], result["status"], result["frame_count"])
+        for result in report["results"]
+    ] == [
+        ("friends_battle_fire_partical_02", "failed", 0),
+        ("common_roundlight_hilai_1", "exported", 1),
+    ]
+    assert "ffmpeg" in report["results"][0]["error"]
+    index = json.loads((output_root / "index.json").read_text(encoding="utf-8"))
+    assert index["orb"][0]["status"] == "unresolved"
+    assert index["turn_start"][0]["status"] == "exported"
+    assert not (output_root / "reports/contact-sheet.png").exists()
