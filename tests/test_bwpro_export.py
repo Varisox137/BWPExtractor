@@ -130,11 +130,13 @@ def test_animation_name_parsing_and_track_preferences():
     assert export_module.select_cutin_track(["battlestand", "attack", "idle1"]) == "attack"
     assert export_module.select_cutin_track(["battlestand", "idle1", "deck_idle", "idle"]) is None
     assert export_module.select_cutin_track([]) is None
-    assert export_module.select_cutin_track(["born"], field="born") is None
+    assert export_module.select_cutin_track(["born"], field="born") == "born"
     assert export_module.select_cutin_track(["attack"], field="attack") is None
     assert export_module.select_cutin_track(["born", "attack"], field="attack") == "born"
     assert export_module.select_cutin_track(["born_other", "attack"], field="attack") == "born_other"
-    assert export_module.select_cutin_track(["born", "attack"], field="born") == "attack"
+    assert export_module.select_cutin_track(["born", "attack"], field="born") == "born"
+    assert export_module.select_cutin_track(["born_break"], field="born_break") == "born_break"
+    assert export_module.select_cutin_track(["born_other"], field="born_other") == "born_other"
 
 
 def test_export_source_writes_webm_and_player_files(tmp_path: Path):
@@ -266,7 +268,7 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     assert "video.loop=false" in player
 
 
-@pytest.mark.parametrize("animation", ["battlestand", "born", "attack"])
+@pytest.mark.parametrize("animation", ["battlestand", "attack"])
 def test_export_source_marks_missing_cutin(tmp_path: Path, animation: str):
     source = AnimationSource(
         tmp_path / "batch", "sample.npk", "aaaaaaaa", "skel", "cccccccc", 0, "28105.png", "saved",
@@ -314,6 +316,60 @@ def test_export_source_marks_missing_cutin(tmp_path: Path, animation: str):
     assert set(document["tracks"]) == {"field"}
     assert document["tracks"]["field"]["name"] == animation
     assert {command[command.index("-a") + 1] for command in commands if "export" in command} == {animation}
+    assert export_source(source, session, tmp_path / "out") == "skipped"
+
+
+@pytest.mark.parametrize("animation", ["born", "born_break", "born_other"])
+def test_export_source_allows_born_track_for_field_and_cutin(tmp_path: Path, animation: str):
+    source = AnimationSource(
+        tmp_path / "batch", "sample.npk", "aaaaaaaa", "skel", "cccccccc", 0, "28105.png", "saved",
+    )
+    skel = tmp_path / "skel.skel"
+    atlas = tmp_path / "atlas.atlas"
+    commands = []
+    session = SimpleNamespace(
+        viewer=tmp_path / "viewer.exe",
+        filtered_items=[{"atlas": "aaaaaaaa"}],
+        current={"candidates": [{"signature": "cccccccc"}]},
+        index=0,
+        candidate_index=0,
+        set_filter=lambda _value: None,
+        _candidate_bundle=lambda: (skel, atlas, "28105"),
+    )
+
+    def fake_run(command, **kwargs):
+        commands.append(command)
+        if "query" in command:
+            return SimpleNamespace(returncode=0, stdout=f"Name\tDuration\n{animation}\t2\n")
+        output = Path(command[command.index("-o") + 1])
+        if command[command.index("-f") + 1] == "Frames":
+            make_frames(output)
+        else:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(b"webm")
+        return SimpleNamespace(returncode=0)
+
+    original_run = export_module.subprocess.run
+    export_module.subprocess.run = fake_run
+    try:
+        result = export_source(source, session, tmp_path / "out", environment={})
+    finally:
+        export_module.subprocess.run = original_run
+
+    assert result == "exported"
+    root = tmp_path / "out/28105"
+    assert (root / "field.webm").is_file()
+    assert (root / "field.png").is_file()
+    assert (root / "cutin.webm").is_file()
+    assert (root / "cutin.png").is_file()
+    document = json.loads((root / "animation.json").read_text(encoding="utf-8"))
+    assert document["cutin_status"] == "exported"
+    assert set(document["tracks"]) == {"field", "cutin"}
+    assert document["tracks"]["field"]["name"] == animation
+    assert document["tracks"]["cutin"]["name"] == animation
+    exports = [command for command in commands if "export" in command]
+    assert len(exports) == 4
+    assert {command[command.index("-a") + 1] for command in exports} == {animation}
     assert export_source(source, session, tmp_path / "out") == "skipped"
 
 

@@ -182,13 +182,13 @@ def select_field_track(names: list[str]) -> str:
 
 
 def select_cutin_track(names: list[str], field: str | None = None) -> str | None:
-    candidates = [name for name in names if name != field]
     for preferred in ("born_break", "born"):
-        if preferred in candidates:
+        if preferred in names:
             return preferred
-    born = next((name for name in candidates if name.startswith("born_")), None)
+    born = next((name for name in names if name.startswith("born_")), None)
     if born is not None:
         return born
+    candidates = [name for name in names if name != field]
     return next((name for name in candidates if not is_loop_track(name)), None)
 
 
