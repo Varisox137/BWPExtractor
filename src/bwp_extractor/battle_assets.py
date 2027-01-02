@@ -50,30 +50,55 @@ def classify_resource(name: str) -> str | None:
     return None
 
 
+def _read_texture_name(data: bytes) -> str:
+    root = ET.fromstring(data)
+    for dictionary in root.iter("dict"):
+        children = iter(dictionary)
+        for key, value in zip(children, children):
+            if (
+                key.tag == "key"
+                and key.text == "textureFileName"
+                and value.tag == "string"
+            ):
+                return value.text or ""
+    return ""
+
+
 def build_battle_index(gui_root: Path, exported: set[str]) -> dict:
     index = {category: [] for category in CATEGORIES}
     archive = gui_root / "raw/gui.npk"
     for metadata_path in sorted(archive.glob("*.text")):
+        data = metadata_path.read_bytes()
         try:
-            atlas = parse_texture_atlas(metadata_path.read_bytes())
-        except (ET.ParseError, ValueError, KeyError):
+            atlas = parse_texture_atlas(data)
+        except ET.ParseError:
             continue
-        category = classify_resource(metadata_path.name)
+        except Exception:
+            texture_name = _read_texture_name(data)
+            frame_count = 0
+            notes = ["invalid_metadata"]
+        else:
+            texture_name = atlas.texture_name
+            frame_count = len(atlas.frames)
+            notes = []
+        category = classify_resource(texture_name)
         if category is None:
             continue
-        name = metadata_path.stem
-        is_exported = name in exported or metadata_path.name in exported
+        name = Path(texture_name.replace("\\", "/")).stem
+        is_exported = not notes and name in exported
+        if not notes and not is_exported:
+            notes = ["texture_unconfirmed"]
         index[category].append(
             {
                 "name": name,
                 "category": category,
                 "source_archive": "gui.npk",
-                "source_entry": metadata_path.name,
+                "source_entry": metadata_path.stem,
                 "metadata_path": metadata_path.name,
-                "texture_references": [atlas.texture_name],
-                "frame_count": len(atlas.frames),
+                "texture_references": [texture_name],
+                "frame_count": frame_count,
                 "status": "exported" if is_exported else "unresolved",
-                "notes": [] if is_exported else ["texture_unconfirmed"],
+                "notes": notes,
             }
         )
     return index
@@ -143,7 +168,7 @@ def export_sample(
         "animated": True,
         "fps": fps,
         "loop": sample.loop,
-        "canvas_size": [frame_width * columns, frame_height * rows],
+        "canvas_size": [frame_width, frame_height],
         "frame_count": frame_count,
         "image": "sheet.png",
         "frame_width": frame_width,
@@ -171,14 +196,14 @@ def export_sample(
     command = [
         "ffmpeg",
         "-y",
-        "-framerate",
-        str(fps),
         "-f",
         "concat",
         "-safe",
         "0",
         "-i",
         str(concat_path),
+        "-r",
+        str(fps),
         "-c:v",
         "libvpx-vp9",
         "-pix_fmt",

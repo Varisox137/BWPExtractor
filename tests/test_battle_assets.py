@@ -26,6 +26,34 @@ PLIST = b'''<?xml version="1.0"?><plist><dict>
 </dict></plist>'''
 
 
+MULTI_PLIST = b'''<?xml version="1.0"?><plist><dict>
+<key>frames</key><dict>
+<key>first.png</key><dict>
+<key>spriteOffset</key><string>{1,-1}</string>
+<key>spriteSize</key><string>{2,3}</string>
+<key>spriteSourceSize</key><string>{6,7}</string>
+<key>textureRect</key><string>{{7,11},{2,3}}</string>
+<key>textureRotated</key><true/>
+</dict>
+<key>second.png</key><dict>
+<key>spriteOffset</key><string>{1,-1}</string>
+<key>spriteSize</key><string>{2,3}</string>
+<key>spriteSourceSize</key><string>{6,7}</string>
+<key>textureRect</key><string>{{7,11},{2,3}}</string>
+<key>textureRotated</key><true/>
+</dict>
+<key>third.png</key><dict>
+<key>spriteOffset</key><string>{1,-1}</string>
+<key>spriteSize</key><string>{2,3}</string>
+<key>spriteSourceSize</key><string>{6,7}</string>
+<key>textureRect</key><string>{{7,11},{2,3}}</string>
+<key>textureRotated</key><true/>
+</dict></dict>
+<key>metadata</key><dict><key>textureFileName</key><string>texture.png</string>
+<key>size</key><string>{20,20}</string></dict>
+</dict></plist>'''
+
+
 def make_texture(path: Path) -> None:
     texture = Image.new("RGBA", (20, 20), (0, 0, 0, 0))
     texture.putpixel((7, 11), (200, 100, 50, 128))
@@ -69,12 +97,19 @@ def test_classify_resource_rejects_unrelated_ui(name):
     assert classify_resource(name) is None
 
 
-def test_build_battle_index_marks_exported_and_unresolved(tmp_path):
+def test_build_battle_index_uses_logical_texture_names(tmp_path):
     gui_root = tmp_path / "gui"
     archive = make_archive(gui_root)
-    (archive / "friends_battle_fire_partical_02.text").write_bytes(PLIST)
-    (archive / "common_roundlight_hilai_1.text").write_bytes(PLIST)
-    make_texture(archive / "texture.png")
+    orb_plist = PLIST.replace(
+        b"<string>texture.png</string>",
+        b"<string>friends_battle_fire_partical_02.png</string>",
+    )
+    turn_plist = PLIST.replace(
+        b"<string>texture.png</string>",
+        b"<string>common_roundlight_hilai_1.png</string>",
+    )
+    (archive / "a1b2c3.text").write_bytes(orb_plist)
+    (archive / "d4e5f6.text").write_bytes(turn_plist)
     (archive / "not-an-atlas.text").write_text("plain text", encoding="utf-8")
 
     index = build_battle_index(gui_root, {"friends_battle_fire_partical_02"})
@@ -86,16 +121,52 @@ def test_build_battle_index_marks_exported_and_unresolved(tmp_path):
         "name": "friends_battle_fire_partical_02",
         "category": "orb",
         "source_archive": "gui.npk",
-        "source_entry": "friends_battle_fire_partical_02.text",
-        "metadata_path": "friends_battle_fire_partical_02.text",
-        "texture_references": ["texture.png"],
+        "source_entry": "a1b2c3",
+        "metadata_path": "a1b2c3.text",
+        "texture_references": ["friends_battle_fire_partical_02.png"],
         "frame_count": 1,
         "status": "exported",
         "notes": [],
     }
     unresolved = index["turn_start"][0]
+    assert unresolved["name"] == "common_roundlight_hilai_1"
+    assert unresolved["source_entry"] == "d4e5f6"
     assert unresolved["status"] == "unresolved"
     assert unresolved["notes"] == ["texture_unconfirmed"]
+
+
+def test_build_battle_index_records_invalid_structure_and_continues(tmp_path):
+    gui_root = tmp_path / "gui"
+    archive = make_archive(gui_root)
+    invalid_plist = b'''<?xml version="1.0"?><plist><dict>
+<key>frames</key><dict><key>broken.png</key><array><string>bad</string></array></dict>
+<key>metadata</key><dict>
+<key>textureFileName</key><string>common_roundlight_hilai_1.png</string>
+<key>size</key><string>{20,20}</string></dict>
+</dict></plist>'''
+    valid_plist = PLIST.replace(
+        b"<string>texture.png</string>",
+        b"<string>friends_battle_fire_partical_02.png</string>",
+    )
+    (archive / "00-invalid.text").write_bytes(invalid_plist)
+    (archive / "99-valid.text").write_bytes(valid_plist)
+
+    index = build_battle_index(gui_root, {"friends_battle_fire_partical_02"})
+
+    assert index["orb"][0]["status"] == "exported"
+    assert index["turn_start"] == [
+        {
+            "name": "common_roundlight_hilai_1",
+            "category": "turn_start",
+            "source_archive": "gui.npk",
+            "source_entry": "00-invalid",
+            "metadata_path": "00-invalid.text",
+            "texture_references": ["common_roundlight_hilai_1.png"],
+            "frame_count": 0,
+            "status": "unresolved",
+            "notes": ["invalid_metadata"],
+        }
+    ]
 
 
 def test_export_sample_writes_sheet_report_and_webm(tmp_path):
@@ -112,7 +183,9 @@ def test_export_sample_writes_sheet_report_and_webm(tmp_path):
         assert "yuva420p" in command
         assert command[command.index("-crf") + 1] == "4"
         assert command[command.index("-b:v") + 1] == "0"
-        assert command[command.index("-framerate") + 1] == "24"
+        assert "-framerate" not in command
+        assert command[command.index("-r") + 1] == "24"
+        assert command.index("-r") > command.index("-i")
         assert command[-1].endswith("preview.webm")
         Path(command[-1]).touch()
 
@@ -168,6 +241,65 @@ def test_export_sample_writes_sheet_report_and_webm(tmp_path):
     concat_path = Path(commands[0][commands[0].index("-i") + 1])
     assert "frames/demo.png" in concat_path.read_text(encoding="utf-8")
     assert (output_root / "orb/demo/preview.webm").exists()
+
+
+def test_export_sample_preserves_multi_frame_layout_and_concat_order(tmp_path):
+    gui_root = tmp_path / "gui"
+    archive = make_archive(gui_root)
+    (archive / "multi.text").write_bytes(MULTI_PLIST)
+    make_texture(archive / "texture.png")
+    output_root = tmp_path / "output"
+    commands = []
+
+    def fake_ffmpeg(command: list[str]) -> None:
+        commands.append(command)
+        Path(command[-1]).touch()
+
+    sample = Sample("orb", "multi", "multi.text", "texture.png", False)
+    result = export_sample(sample, gui_root, output_root, fake_ffmpeg, fps=25)
+
+    asset = json.loads(
+        (output_root / "orb/multi/asset.json").read_text(encoding="utf-8")
+    )
+    assert asset["canvas_size"] == [6, 7]
+    assert asset["columns"] == 2
+    assert asset["frame_count"] == 3
+    assert asset["pages"] == [
+        {"page": 0, "file": "sheet.png", "frames": [0, 1, 2]}
+    ]
+    assert [frame["file"] for frame in asset["frames"]] == [
+        "frames/first.png",
+        "frames/second.png",
+        "frames/third.png",
+    ]
+    assert [frame["rect"] for frame in asset["frames"]] == [
+        [0, 0, 6, 7],
+        [6, 0, 6, 7],
+        [0, 7, 6, 7],
+    ]
+    with Image.open(output_root / "orb/multi/sheet.png") as sheet:
+        assert sheet.size == (12, 14)
+    assert [Path(path).name for path in result["frame_paths"]] == [
+        "first.png",
+        "second.png",
+        "third.png",
+    ]
+
+    command = commands[0]
+    assert command[command.index("-r") + 1] == "25"
+    assert "-framerate" not in command
+    concat_path = Path(command[command.index("-i") + 1])
+    concat_files = [
+        line
+        for line in concat_path.read_text(encoding="utf-8").splitlines()
+        if line.startswith("file ")
+    ]
+    assert concat_files == [
+        "file 'frames/first.png'",
+        "file 'frames/second.png'",
+        "file 'frames/third.png'",
+        "file 'frames/third.png'",
+    ]
 
 
 def test_export_sample_encoding_failure_leaves_no_success_report(tmp_path):
