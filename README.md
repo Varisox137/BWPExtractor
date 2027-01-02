@@ -116,7 +116,7 @@ uv run python scripts/export_bwpro_animations.py --output-root output --output o
 
 每项包含 `animation.json` 和 field 轨道的 `field.webm`、`field.png`；存在适用的 cut-in 候选时追加 `cutin.webm`、`cutin.png`。sprite sheet 每页最多 16 帧、每行 4 列，第二页起依次命名为 `field-02.png`、`field-03.png` 或 `cutin-02.png`、`cutin-03.png`；`animation.json` 的 `tracks.field` 和 `tracks.cutin` 显式记录页面、帧号、固定 `rect`、帧率和循环方式。sprite sheet 及其帧元数据是 BWPro 的正式播放格式，WebM 用于浏览器预览。
 
-field 优先使用 `battlestand/idle1`；`battlestand/idle1/deck_idle/idle` 循环播放，`born` 等其他轨道单次播放，旧 loop 元数据会迁移且无需重编码。cut-in 在排除 field 后依次选择 `born_break`、`born`、其他 `born_*`，最后回退到首个非循环轨道，并始终以 `loop: false` 单次播放。没有适用候选时保留 field，不生成 cut-in 文件，也不拿 field 冒充；清单以 `cutin_status: missing_cutin` 明确标记。未映射或资源缺失时，播放端应回退静态卡图。
+field 优先使用 `battlestand/idle1`；`battlestand/idle1/deck_idle/idle` 循环播放，`born` 等其他轨道单次播放，旧 loop 元数据会迁移且无需重编码。cut-in 优先依次选择 `born_break`、`born`、其他 `born_*`，born 系列允许与 field 回退共用同一真实轨道；只有回退到普通轨道时才排除已选 field，并选择首个非循环轨道，因此 `battlestand/idle1/deck_idle/idle` 不得作为 cut-in。cut-in 始终以 `loop: false` 单次播放。没有适用候选时保留 field，不生成 cut-in 文件；清单以 `cutin_status: missing_cutin` 明确标记。未映射或资源缺失时，播放端应回退静态卡图。
 
 导出使用固定 `2048×2048`、`s=2` 视窗（保持 1024 基准构图并提高像素密度）、带透明背景的 VP9 Profile 0 `yuva420p` 和 `CRF 4`，兼顾画面细节与系统播放器兼容性。清单使用 `schema_version: 2`。全局包含 `animations.json`、`animations.js`、`index.html`、`id-map.json` 与 `reports/export.json`。`index.html` 可直接双击播放，不依赖本地服务器。已有完整产物会跳过，`--force` 可重导，`--atlas`、`--limit` 可缩小范围。
 
