@@ -98,6 +98,8 @@ uv run python scripts/match_spine_multi.py output/animation-spine_20261222_13485
 uv run python scripts/merge_review_batches.py --output-root output
 ```
 
+复核 GUI 保留全部候选，缩略图只在视口附近加载并缓存，滚动时自动继续加载，避免 saved 较多时重复解码全部大图。
+
 `export_bwpro_animations.py` 将上述统一批次中所有人工 `saved` 和算法 `exact` 的数字动画统一导出为可直接播放的 WebM 与浏览器索引：
 
 ```bash

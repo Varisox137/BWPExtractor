@@ -32,6 +32,10 @@ class ReviewApp:
         self.root.minsize(1000, 650)
         self.root.configure(bg="#f7f8fa")
         self.images = []
+        self.photo_cache = {}
+        self.candidate_buttons = []
+        self._thumbnail_after = None
+        self.placeholder_image = ImageTk.PhotoImage(Image.new("RGBA", (220, 220)))
         self.preview_window = None
         self.preview_image = None
         self.status = tk.StringVar()
@@ -104,13 +108,70 @@ class ReviewApp:
         ttk.Label(bottom, textvariable=self.status, foreground="#53616f").pack(side="left")
 
     def _connect_candidate_scrollbar(self) -> None:
-        self.candidate_canvas.configure(yscrollcommand=self.candidate_scrollbar.set)
+        self.candidate_canvas.configure(yscrollcommand=self._on_candidate_scroll)
+
+    def _on_candidate_scroll(self, *args) -> None:
+        self.candidate_scrollbar.set(*args)
+        self._schedule_thumbnail_load()
 
     def _update_candidate_scrollregion(self, _event=None) -> None:
         self.candidate_canvas.configure(scrollregion=self.candidate_canvas.bbox("all"))
+        self._schedule_thumbnail_load()
 
     def _resize_candidate_window(self, event) -> None:
         self.candidate_canvas.itemconfigure(self.candidate_window, width=event.width)
+        self._schedule_thumbnail_load()
+
+    def _schedule_thumbnail_load(self) -> None:
+        root = getattr(self, "root", None)
+        if root is None or not hasattr(root, "after_idle"):
+            return
+        if getattr(self, "_thumbnail_after", None) is None:
+            self._thumbnail_after = root.after_idle(self._load_visible_thumbnails)
+
+    def _load_candidate_photo(self, signature: str):
+        try:
+            path = self.session._read_resource(
+                f"converted/{self.session.archive}/{signature}.png"
+            )
+            with Image.open(path) as source:
+                source.thumbnail((220, 220))
+                image = Image.new("RGBA", (220, 220))
+                image.paste(
+                    source.convert("RGBA"),
+                    ((220 - source.width) // 2, (220 - source.height) // 2),
+                    source.convert("RGBA"),
+                )
+            return ImageTk.PhotoImage(image)
+        except (OSError, ValueError):
+            return None
+
+    def _load_visible_thumbnails(self) -> None:
+        self._thumbnail_after = None
+        buttons = getattr(self, "candidate_buttons", [])
+        if not buttons:
+            return
+        height = self.candidate_canvas.winfo_height()
+        root = getattr(self, "root", None)
+        if height <= 1 or (len(buttons) > 4 and buttons[-1].winfo_y() == 0):
+            if root is not None:
+                self._thumbnail_after = root.after(25, self._load_visible_thumbnails)
+            return
+        top = self.candidate_canvas.canvasy(0)
+        bottom = top + height
+        for index, button in enumerate(buttons):
+            signature = self.session.visible_candidates[index]["signature"]
+            if signature in self.photo_cache:
+                continue
+            y = button.winfo_y()
+            if y + button.winfo_height() < top - 220 or y > bottom + 220:
+                continue
+            photo = self._load_candidate_photo(signature)
+            if photo is not None:
+                self.photo_cache[signature] = photo
+                self.images.append(photo)
+                if button.winfo_exists():
+                    button.configure(image=photo)
 
     def refresh(self) -> None:
         if self._refreshing:
@@ -128,6 +189,13 @@ class ReviewApp:
         for child in self.candidates.winfo_children():
             child.destroy()
         self.images.clear()
+        self.candidate_buttons = []
+        if not hasattr(self, "photo_cache"):
+            self.photo_cache = {}
+        placeholder = getattr(self, "placeholder_image", None)
+        if placeholder is not None:
+            self.images.append(placeholder)
+        self.images.extend(self.photo_cache.values())
         items = self.session.filtered_items
         for index, item in enumerate(items):
             marker = "✓" if item["atlas"] in self.session.progress["selections"] else " "
@@ -144,16 +212,7 @@ class ReviewApp:
         ).grid(row=0, column=0, columnspan=4, padx=8, pady=(8, 0), sticky="w")
         for index, candidate in enumerate(self.session.visible_candidates):
             signature = candidate["signature"]
-            try:
-                path = self.session._read_resource(
-                    f"converted/{self.session.archive}/{signature}.png"
-                )
-                with Image.open(path) as source:
-                    source.thumbnail((220, 220))
-                    photo = ImageTk.PhotoImage(source.copy())
-                self.images.append(photo)
-            except (OSError, ValueError):
-                photo = None
+            photo = self.photo_cache.get(signature, placeholder)
             details = format_candidate_details(candidate, current["match_type"])
             button = tk.Button(
                 self.candidates, text=details,
@@ -164,8 +223,10 @@ class ReviewApp:
                 command=lambda i=index: self.choose_candidate(i),
             )
             button.grid(row=index // 4 + 1, column=index % 4, padx=8, pady=8, sticky="nsew")
+            self.candidate_buttons.append(button)
             if index == self.session.candidate_index:
                 button.configure(highlightcolor="#d9a441", background="#fff7e6")
+        self._schedule_thumbnail_load()
         status = self.session.status
         summary = (
             f"已选 {status['selected']} · 未选 {status['remaining']} · 总计 {status['total']}"
@@ -277,7 +338,14 @@ class ReviewApp:
 
     def close(self) -> None:
         self._close_preview()
+        if getattr(self, "_thumbnail_after", None) is not None:
+            self.root.after_cancel(self._thumbnail_after)
+            self._thumbnail_after = None
         self.images.clear()
+        if hasattr(self, "photo_cache"):
+            self.photo_cache.clear()
+        self.candidate_buttons = []
+        self.placeholder_image = None
         self.root.destroy()
 
 

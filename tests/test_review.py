@@ -563,13 +563,18 @@ def test_review_app_shortcuts_ignore_search_inputs():
 def test_review_app_connects_canvas_to_scrollbar():
     app = ReviewApp.__new__(ReviewApp)
     calls = []
-    scrollbar = SimpleNamespace(set=object())
     app.candidate_canvas = SimpleNamespace(configure=lambda **kwargs: calls.append(kwargs))
-    app.candidate_scrollbar = scrollbar
+    app.candidate_scrollbar = SimpleNamespace(set=lambda *args: calls.append(args))
+    scheduled = []
+    app._schedule_thumbnail_load = lambda: scheduled.append(True)
 
     app._connect_candidate_scrollbar()
+    assert calls == [{"yscrollcommand": app._on_candidate_scroll}]
 
-    assert calls == [{"yscrollcommand": scrollbar.set}]
+    app._on_candidate_scroll(0.0, 1.0)
+
+    assert calls[1:] == [(0.0, 1.0)]
+    assert scheduled == [True]
 
 
 def test_review_app_choose_candidate_accepts_all_candidates():
@@ -951,3 +956,125 @@ def test_review_app_refresh_preserves_scroll_and_does_not_reselect_atlas(monkeyp
     assert app.atlas_list.view == (0.65, 0.95)
     assert app.session.index == 2
     assert app.session.candidate_index == 1
+
+
+def test_review_app_refresh_defers_candidate_image_loading(monkeypatch):
+    class Widget:
+        def __init__(self, _parent, **kwargs):
+            self.kwargs = kwargs
+
+        def grid(self, **_kwargs):
+            pass
+
+        def configure(self, **_kwargs):
+            pass
+
+    monkeypatch.setattr(ReviewApp.refresh.__globals__["tk"], "Button", Widget)
+    monkeypatch.setattr(ReviewApp.refresh.__globals__["ttk"], "Label", Widget)
+    candidates = [{
+        "signature": f"{index:08x}", "bbox": [0, 0, 1, 1], "score": index,
+        "position_error": 0, "size_error": 0,
+    } for index in range(100)]
+    current = {
+        "atlas": "aaaaaaaa", "page": "page.png", "skeleton": "skel",
+        "status": "needs_review", "candidates": candidates, "error": None,
+        "match_type": "single",
+    }
+    reads = []
+    app = ReviewApp.__new__(ReviewApp)
+    app.session = SimpleNamespace(
+        archive="sample.npk", filtered_items=[current], current=current,
+        visible_candidates=candidates, index=0, candidate_index=0,
+        progress={"selections": {}},
+        status={"selected": 0, "remaining": 1, "total": 1, "needs_review": 1,
+                "exact": 0, "unsupported": 0, "error": 0},
+        shared_exact={}, frequent_top_candidates=[],
+        _read_resource=lambda relative: reads.append(relative) or "missing.png",
+    )
+    app.atlas_list = SimpleNamespace(
+        delete=lambda *_: None, insert=lambda *_: None, selection_set=lambda *_: None,
+        selection_clear=lambda *_: None, yview=lambda *args: args if args else (0.0, 1.0),
+        yview_moveto=lambda _fraction: None,
+    )
+    app.candidates = SimpleNamespace(winfo_children=lambda: [])
+    app.images = []
+    app.status = TextVariable()
+
+    app.refresh()
+
+    assert reads == []
+
+
+def test_review_app_loads_only_visible_candidate_thumbnails():
+    class Button:
+        def __init__(self, y):
+            self.y = y
+            self.image = None
+
+        def winfo_y(self):
+            return self.y
+
+        def winfo_height(self):
+            return 300
+
+        def winfo_exists(self):
+            return True
+
+        def configure(self, **kwargs):
+            self.image = kwargs.get("image", self.image)
+
+    app = ReviewApp.__new__(ReviewApp)
+    buttons = [Button(0), Button(1000), Button(2000)]
+    app.candidate_buttons = buttons
+    app.candidate_canvas = SimpleNamespace(
+        canvasy=lambda _value: 1000,
+        winfo_height=lambda: 300,
+    )
+    app.session = SimpleNamespace(visible_candidates=[
+        {"signature": "aaaaaaaa"}, {"signature": "bbbbbbbb"}, {"signature": "cccccccc"},
+    ])
+    app.photo_cache = {}
+    app.images = []
+    app._thumbnail_after = "pending"
+    photo = object()
+    loads = []
+    app._load_candidate_photo = lambda signature: loads.append(signature) or photo
+
+    app._load_visible_thumbnails()
+
+    assert loads == ["bbbbbbbb"]
+    assert app.photo_cache == {"bbbbbbbb": photo}
+    assert buttons[1].image is photo
+    assert app._thumbnail_after is None
+
+
+def test_review_app_waits_for_candidate_layout_before_loading():
+    class Button:
+        def winfo_y(self):
+            return 0
+
+        def winfo_height(self):
+            return 0
+
+    app = ReviewApp.__new__(ReviewApp)
+    app.candidate_buttons = [Button() for _ in range(8)]
+    app.candidate_canvas = SimpleNamespace(
+        canvasy=lambda _value: 0,
+        winfo_height=lambda: 1,
+    )
+    app.session = SimpleNamespace(visible_candidates=[
+        {"signature": f"{index:08x}"} for index in range(8)
+    ])
+    app.photo_cache = {}
+    app.images = []
+    app._thumbnail_after = "pending"
+    callbacks = []
+    app.root = SimpleNamespace(after=lambda _delay, callback: callbacks.append(callback) or "next")
+    loads = []
+    app._load_candidate_photo = lambda signature: loads.append(signature)
+
+    app._load_visible_thumbnails()
+
+    assert loads == []
+    assert callbacks == [app._load_visible_thumbnails]
+    assert app._thumbnail_after == "next"
