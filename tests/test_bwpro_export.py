@@ -24,13 +24,15 @@ from bwp_extractor.bwpro_export import (
 )
 
 
-def make_frames(directory: Path) -> None:
+def make_frames(directory: Path, count: int = 2) -> None:
     directory.mkdir(parents=True, exist_ok=True)
-    for index in (2, 1):
+    for index in range(count, 0, -1):
         Image.new("RGBA", (2, 3), (index, 0, 0, 255)).save(directory / f"{index:06d}.png")
 
 
-def fake_export_files(command: list[str], *, empty_frames_for: str | None = None) -> SimpleNamespace:
+def fake_export_files(
+    command: list[str], *, empty_frames_for: str | None = None, frame_count: int = 2,
+) -> SimpleNamespace:
     if "export" in command:
         assert command[command.index("-f") + 1] == "Custom"
         output = Path(command[command.index("-o") + 1])
@@ -43,8 +45,39 @@ def fake_export_files(command: list[str], *, empty_frames_for: str | None = None
         if source.stem == empty_frames_for:
             output.mkdir(parents=True, exist_ok=True)
         else:
-            make_frames(output)
+            make_frames(output, frame_count)
     return SimpleNamespace(returncode=0)
+
+
+def make_multipage_manifest(tmp_path: Path) -> tuple[Path, dict]:
+    root = tmp_path / "28105"
+    frames_dir = root / "raw"
+    frames_dir.mkdir(parents=True)
+    for index in range(17):
+        Image.new("RGBA", (2, 3), (index, 0, 0, 255)).save(frames_dir / f"{index}.png")
+    sheet = write_sprite_sheet(frames_dir, "field", 30, True)
+    (root / "field.webm").write_bytes(b"webm")
+    document = {
+        "schema_version": 2,
+        "pixel_format": "yuva420p",
+        "view_size": [2048, 2048],
+        "view_scale": 2,
+        "crf": 4,
+        "id": "28105",
+        "source": {"archive": "sample.npk"},
+        "cutin_status": "missing_cutin",
+        "tracks": {
+            "field": {
+                **sheet,
+                "name": "battlestand",
+                "file": "field.webm",
+                "target": "art_window",
+                "fit": "cover",
+            },
+        },
+    }
+    (root / "animation.json").write_text(json.dumps(document), encoding="utf-8")
+    return root, document
 
 
 def test_collect_saved_exact_duplicates_and_non_numeric(tmp_path: Path):
@@ -352,34 +385,65 @@ def test_export_source_allows_born_track_for_field_and_cutin(tmp_path: Path, ani
         commands.append(command)
         if "query" in command:
             return SimpleNamespace(returncode=0, stdout=f"Name\tDuration\n{animation}\t2\n")
-        return fake_export_files(command)
+        return fake_export_files(command, frame_count=17)
 
+    sheet_calls = []
     original_run = export_module.subprocess.run
+    original_sheet = export_module.write_sprite_sheet
+    original_link = export_module.os.link
+
+    def counting_sheet(*args, **kwargs):
+        sheet_calls.append(args)
+        return original_sheet(*args, **kwargs)
+
+    def fail_link(_source, _target):
+        raise OSError("hardlink unavailable")
+
     export_module.subprocess.run = fake_run
+    export_module.write_sprite_sheet = counting_sheet
+    if animation == "born_other":
+        export_module.os.link = fail_link
     try:
         result = export_source(source, session, tmp_path / "out", environment={})
     finally:
         export_module.subprocess.run = original_run
+        export_module.write_sprite_sheet = original_sheet
+        export_module.os.link = original_link
 
     assert result == "exported"
     root = tmp_path / "out/28105"
-    assert (root / "field.webm").is_file()
-    assert (root / "field.png").is_file()
-    assert (root / "cutin.webm").is_file()
-    assert (root / "cutin.png").is_file()
+    for filename in (
+        "field.webm", "field.png", "field-02.png",
+        "cutin.webm", "cutin.png", "cutin-02.png",
+    ):
+        assert (root / filename).is_file(), filename
     document = json.loads((root / "animation.json").read_text(encoding="utf-8"))
     assert document["cutin_status"] == "exported"
     assert set(document["tracks"]) == {"field", "cutin"}
-    assert document["tracks"]["field"]["name"] == animation
-    assert document["tracks"]["cutin"]["name"] == animation
+    field = document["tracks"]["field"]
+    cutin = document["tracks"]["cutin"]
+    assert field["name"] == animation
+    assert cutin["name"] == animation
+    assert field["file"] == "field.webm"
+    assert cutin["file"] == "cutin.webm"
+    assert field["image"] == "field.png"
+    assert cutin["image"] == "cutin.png"
+    assert [page["file"] for page in field["pages"]] == ["field.png", "field-02.png"]
+    assert [page["file"] for page in cutin["pages"]] == ["cutin.png", "cutin-02.png"]
+    assert field["frame_count"] == 17
+    assert cutin["frame_count"] == 17
+    assert field["target"] == "art_window"
+    assert field["fit"] == "cover"
+    assert cutin["loop"] is False
+    assert len(sheet_calls) == 1
     exports = [command for command in commands if "export" in command]
     webms = [command for command in exports if command[command.index("-f") + 1] == "Custom"]
     decodes = [command for command in commands if "-c:v" in command]
-    assert len(webms) == 2
-    assert len(decodes) == 2
+    assert len(webms) == 1
+    assert len(decodes) == 1
     assert not any("Frames" in command for command in commands)
-    assert {command[command.index("-a") + 1] for command in webms} == {animation}
-    assert {Path(command[command.index("-i") + 1]).name for command in decodes} == {"field.webm", "cutin.webm"}
+    assert webms[0][webms[0].index("-a") + 1] == animation
+    assert Path(decodes[0][decodes[0].index("-i") + 1]).name == "field.webm"
     assert export_source(source, session, tmp_path / "out") == "skipped"
 
 
@@ -522,34 +586,8 @@ def test_export_source_validates_manifest_and_atomic_failure(tmp_path: Path):
 
 
 def test_manifest_complete_validates_multipage_sprite_sheets(tmp_path: Path):
-    root = tmp_path / "28105"
-    frames_dir = root / "raw"
-    frames_dir.mkdir(parents=True)
-    for index in range(17):
-        Image.new("RGBA", (2, 3), (index, 0, 0, 255)).save(frames_dir / f"{index}.png")
-    sheet = write_sprite_sheet(frames_dir, "field", 30, True)
-    (root / "field.webm").write_bytes(b"webm")
-    document = {
-        "schema_version": 2,
-        "pixel_format": "yuva420p",
-        "view_size": [2048, 2048],
-        "view_scale": 2,
-        "crf": 4,
-        "id": "28105",
-        "source": {"archive": "sample.npk"},
-        "cutin_status": "missing_cutin",
-        "tracks": {
-            "field": {
-                **sheet,
-                "name": "battlestand",
-                "file": "field.webm",
-                "target": "art_window",
-                "fit": "cover",
-            },
-        },
-    }
+    root, document = make_multipage_manifest(tmp_path)
     manifest = root / "animation.json"
-    manifest.write_text(json.dumps(document), encoding="utf-8")
 
     assert _manifest_complete(manifest)
     second_page = root / "field-02.png"
@@ -579,6 +617,42 @@ def test_manifest_complete_validates_multipage_sprite_sheets(tmp_path: Path):
             field["frames"][0]["rect"] = [2, 0, 2, 3]
         manifest.write_text(json.dumps(invalid), encoding="utf-8")
         assert not _manifest_complete(manifest), case
+
+
+@pytest.mark.parametrize("damage", ["truncated", "wrong_size"])
+def test_manifest_complete_rejects_damaged_page_png(tmp_path: Path, damage: str):
+    root, document = make_multipage_manifest(tmp_path)
+    manifest = root / "animation.json"
+    second_page = root / "field-02.png"
+    if damage == "truncated":
+        contents = second_page.read_bytes()
+        second_page.write_bytes(contents[: len(contents) // 2])
+    else:
+        Image.new("RGBA", (16, 3), (0, 0, 0, 0)).save(second_page)
+
+    assert not _manifest_complete(manifest)
+    (tmp_path / "animations.json").write_text(json.dumps([document]), encoding="utf-8")
+    write_player_files([], tmp_path)
+    assert json.loads((tmp_path / "animations.json").read_text(encoding="utf-8")) == []
+    assert (tmp_path / "animations.js").read_text(encoding="utf-8") == "const animations = [];\n"
+
+
+def test_write_player_files_refreshes_migrated_loop_metadata(tmp_path: Path):
+    root, document = make_multipage_manifest(tmp_path)
+    document["tracks"]["field"]["name"] = "born"
+    document["tracks"]["field"]["loop"] = True
+    (root / "animation.json").write_text(json.dumps(document), encoding="utf-8")
+    source = AnimationSource(
+        tmp_path / "batch", "sample.npk", "aaaaaaaa", "skel", "cccccccc", 0, "28105.png", "saved",
+    )
+
+    write_player_files([source], tmp_path)
+
+    migrated = json.loads((root / "animation.json").read_text(encoding="utf-8"))
+    indexed = json.loads((tmp_path / "animations.json").read_text(encoding="utf-8"))
+    assert migrated["tracks"]["field"]["loop"] is False
+    assert indexed[0]["tracks"]["field"]["loop"] is False
+    assert '"loop": false' in (tmp_path / "animations.js").read_text(encoding="utf-8")
 
 
 def test_export_all_isolates_workers_and_preserves_result_order(tmp_path: Path):

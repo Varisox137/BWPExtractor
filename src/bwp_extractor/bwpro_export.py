@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import dataclass
 import json
 import os
@@ -8,6 +9,7 @@ import subprocess
 import threading
 
 from imageio_ffmpeg import get_ffmpeg_exe
+from PIL import Image
 
 from bwp_extractor.animation_sheets import FRAME_PAGE_SIZE, write_sprite_sheet
 from bwp_extractor.output import OutputStore
@@ -249,6 +251,13 @@ def _decode_frames(webm: Path, output_dir: Path, environment: dict | None = None
         raise RuntimeError(f"ffmpeg frame decode failed: {result.returncode}: {result.stderr or result.stdout or ''}")
 
 
+def _link_file(source: Path, destination: Path) -> None:
+    try:
+        os.link(source, destination)
+    except OSError:
+        shutil.copy2(source, destination)
+
+
 def _track_complete(root: Path, kind: str, track: dict) -> bool:
     if track.get("file") != f"{kind}.webm":
         return False
@@ -288,6 +297,15 @@ def _track_complete(root: Path, kind: str, track: dict) -> bool:
             return False
         sheet = root / expected_file
         if not sheet.is_file() or sheet.stat().st_size == 0:
+            return False
+        rows = (len(expected_frames) + track["columns"] - 1) // track["columns"]
+        expected_size = (width * track["columns"], height * rows)
+        try:
+            with Image.open(sheet) as image:
+                if image.size != expected_size:
+                    return False
+                image.verify()
+        except (OSError, SyntaxError, ValueError):
             return False
     if track.get("image") != pages[0].get("file"):
         return False
@@ -386,7 +404,28 @@ def export_source(
         if cutin is not None:
             selected_tracks.append(("cutin", cutin))
         tracks = {}
+        rendered = {}
         for kind, animation in selected_tracks:
+            if animation in rendered:
+                source_kind = rendered[animation]
+                source_track = tracks[source_kind]
+                _link_file(temporary / f"{source_kind}.webm", temporary / f"{kind}.webm")
+                track = deepcopy(source_track)
+                track["file"] = f"{kind}.webm"
+                track["image"] = f"{kind}.png"
+                for page_index, page in enumerate(track["pages"]):
+                    page_file = f"{kind}.png" if page_index == 0 else f"{kind}-{page_index + 1:02d}.png"
+                    source_file = source_track["pages"][page_index]["file"]
+                    _link_file(temporary / source_file, temporary / page_file)
+                    page["file"] = page_file
+                if kind == "field":
+                    track.update({"target": "art_window", "fit": "cover"})
+                else:
+                    track.pop("target", None)
+                    track.pop("fit", None)
+                    track["loop"] = False
+                tracks[kind] = track
+                continue
             webm = temporary / f"{kind}.webm"
             _export_webm(session.viewer, skel, atlas, animation, webm, environment)
             frames_dir = temporary / f"{kind}-frames"
@@ -400,7 +439,10 @@ def export_source(
             }
             if kind == "field":
                 tracks[kind].update({"target": "art_window", "fit": "cover"})
+            else:
+                tracks[kind]["loop"] = False
             shutil.rmtree(frames_dir)
+            rendered[animation] = kind
         document = {
             "schema_version": 2,
             "pixel_format": "yuva420p",
@@ -449,10 +491,10 @@ def write_player_files(sources: list[AnimationSource], output_root: Path) -> Non
             if _manifest_complete(manifest):
                 by_id[resource_id] = _read_json(manifest, None)
     for source in sources:
-        document = _read_json(output_root / source.resource_id / "animation.json", None)
-        _update_loop_metadata(output_root / source.resource_id / "animation.json")
-        if _manifest_complete(output_root / source.resource_id / "animation.json"):
-            by_id[source.resource_id] = document
+        manifest = output_root / source.resource_id / "animation.json"
+        _update_loop_metadata(manifest)
+        if _manifest_complete(manifest):
+            by_id[source.resource_id] = _read_json(manifest, None)
     documents = [by_id[key] for key in sorted(by_id)]
     store.write_json("animations.json", documents)
     store.write_bytes(
