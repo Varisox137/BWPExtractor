@@ -351,9 +351,12 @@ def test_export_sample_writes_sheet_report_and_webm(tmp_path):
     make_texture(archive / "texture.png")
     output_root = tmp_path / "output"
     commands = []
+    concat_texts = []
 
     def fake_ffmpeg(command: list[str]) -> None:
         commands.append(command)
+        concat_path = Path(command[command.index("-i") + 1])
+        concat_texts.append(concat_path.read_text(encoding="utf-8"))
         assert "libvpx-vp9" in command
         assert "yuva420p" in command
         assert command[command.index("-crf") + 1] == "4"
@@ -414,7 +417,8 @@ def test_export_sample_writes_sheet_report_and_webm(tmp_path):
         assert sheet.getpixel((4, 4)) == (0, 255, 0, 255)
     assert len(commands) == 1
     concat_path = Path(commands[0][commands[0].index("-i") + 1])
-    assert "frames/demo.png" in concat_path.read_text(encoding="utf-8")
+    assert "frames/demo.png" in concat_texts[0]
+    assert not concat_path.exists()
     assert (output_root / "orb/demo/preview.webm").exists()
 
 
@@ -425,9 +429,12 @@ def test_export_sample_preserves_multi_frame_layout_and_concat_order(tmp_path):
     make_texture(archive / "texture.png")
     output_root = tmp_path / "output"
     commands = []
+    concat_texts = []
 
     def fake_ffmpeg(command: list[str]) -> None:
         commands.append(command)
+        concat_path = Path(command[command.index("-i") + 1])
+        concat_texts.append(concat_path.read_text(encoding="utf-8"))
         Path(command[-1]).touch()
 
     sample = Sample("orb", "multi", "multi.text", "texture.png", False)
@@ -465,9 +472,7 @@ def test_export_sample_preserves_multi_frame_layout_and_concat_order(tmp_path):
     assert "-framerate" not in command
     concat_path = Path(command[command.index("-i") + 1])
     concat_files = [
-        line
-        for line in concat_path.read_text(encoding="utf-8").splitlines()
-        if line.startswith("file ")
+        line for line in concat_texts[0].splitlines() if line.startswith("file ")
     ]
     assert concat_files == [
         "file 'frames/first.png'",
@@ -475,6 +480,7 @@ def test_export_sample_preserves_multi_frame_layout_and_concat_order(tmp_path):
         "file 'frames/third.png'",
         "file 'frames/third.png'",
     ]
+    assert not concat_path.exists()
 
 
 def test_export_sample_encoding_failure_leaves_no_success_report(tmp_path):
@@ -491,6 +497,7 @@ def test_export_sample_encoding_failure_leaves_no_success_report(tmp_path):
         export_sample(sample, gui_root, tmp_path / "output", failing_ffmpeg)
 
     assert not (tmp_path / "output/orb/demo/asset.json").exists()
+    assert not (tmp_path / "output/orb/demo/frames.txt").exists()
 
 
 def test_write_contact_sheet_reopens_with_positive_dimensions(tmp_path):

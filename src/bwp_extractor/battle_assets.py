@@ -293,6 +293,8 @@ def export_sample(
         raise RuntimeError(
             f"ffmpeg failed for {sample.category}/{sample.name}"
         ) from exc
+    finally:
+        concat_path.unlink(missing_ok=True)
 
     return {
         "status": "exported",

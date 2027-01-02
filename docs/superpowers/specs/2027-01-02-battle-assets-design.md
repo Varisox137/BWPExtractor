@@ -25,12 +25,12 @@ battle-assets/
   index.json
   orb/friends_battle_fire_partical_02/
     asset.json
-    animation.webm
+    preview.webm
     sheet.png
     frames/00000.png ...
   turn_start/common_roundlight_hilai_1/
     asset.json
-    animation.webm
+    preview.webm
     sheet.png
     frames/00.png ...
   reports/
