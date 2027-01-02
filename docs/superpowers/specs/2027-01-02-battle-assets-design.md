@@ -93,7 +93,7 @@ battle-assets/
 
 - 单元测试覆盖矩形裁剪、旋转、offset、统一画布、alpha 和索引状态。
 - 两个样例的帧数分别为 9 和 plist 实际帧数；所有 PNG 均可解码，WebM 可完整解码且含 alpha。
-- 联系表同时展示原始裁剪帧与逻辑画布，检查旋转、错位和拉伸。
+- 联系表展示逻辑画布，检查旋转、错位和拉伸。
 - sprite sheet 的页号、列数、固定帧矩形与 `asset.json` 一致，正式播放不依赖 WebM 解码。
 - `index.json` 七个固定类别齐全，所有未解析项都有来源和原因。
 - 全量 `pytest` 与 `git diff --check` 通过。

@@ -275,6 +275,8 @@ def export_sample(
         str(concat_path),
         "-r",
         str(fps),
+        "-frames:v",
+        str(frame_count),
         "-c:v",
         "libvpx-vp9",
         "-pix_fmt",

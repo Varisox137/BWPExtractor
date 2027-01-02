@@ -1,7 +1,9 @@
 import json
 from pathlib import Path
 import runpy
+import subprocess
 
+from imageio_ffmpeg import get_ffmpeg_exe
 import pytest
 from PIL import Image
 
@@ -45,6 +47,27 @@ MULTI_PLIST = b'''<?xml version="1.0"?><plist><dict>
 <key>textureRotated</key><true/>
 </dict>
 <key>third.png</key><dict>
+<key>spriteOffset</key><string>{1,-1}</string>
+<key>spriteSize</key><string>{2,3}</string>
+<key>spriteSourceSize</key><string>{6,7}</string>
+<key>textureRect</key><string>{{7,11},{2,3}}</string>
+<key>textureRotated</key><true/>
+</dict></dict>
+<key>metadata</key><dict><key>textureFileName</key><string>texture.png</string>
+<key>size</key><string>{20,20}</string></dict>
+</dict></plist>'''
+
+
+TWO_PLIST = b'''<?xml version="1.0"?><plist><dict>
+<key>frames</key><dict>
+<key>first.png</key><dict>
+<key>spriteOffset</key><string>{1,-1}</string>
+<key>spriteSize</key><string>{2,3}</string>
+<key>spriteSourceSize</key><string>{6,7}</string>
+<key>textureRect</key><string>{{7,11},{2,3}}</string>
+<key>textureRotated</key><true/>
+</dict>
+<key>second.png</key><dict>
 <key>spriteOffset</key><string>{1,-1}</string>
 <key>spriteSize</key><string>{2,3}</string>
 <key>spriteSourceSize</key><string>{6,7}</string>
@@ -363,6 +386,7 @@ def test_export_sample_writes_sheet_report_and_webm(tmp_path):
         assert command[command.index("-b:v") + 1] == "0"
         assert "-framerate" not in command
         assert command[command.index("-r") + 1] == "24"
+        assert command[command.index("-frames:v") + 1] == "1"
         assert command.index("-r") > command.index("-i")
         assert command[-1].endswith("preview.webm")
         Path(command[-1]).touch()
@@ -469,6 +493,7 @@ def test_export_sample_preserves_multi_frame_layout_and_concat_order(tmp_path):
 
     command = commands[0]
     assert command[command.index("-r") + 1] == "25"
+    assert command[command.index("-frames:v") + 1] == "3"
     assert "-framerate" not in command
     concat_path = Path(command[command.index("-i") + 1])
     concat_files = [
@@ -481,6 +506,50 @@ def test_export_sample_preserves_multi_frame_layout_and_concat_order(tmp_path):
         "file 'frames/third.png'",
     ]
     assert not concat_path.exists()
+
+
+def test_export_sample_webm_has_exact_frame_count_and_alpha(tmp_path):
+    gui_root = tmp_path / "gui"
+    archive = make_archive(gui_root)
+    two_plist = TWO_PLIST.replace(
+        b"<key>spriteSourceSize</key><string>{6,7}</string>",
+        b"<key>spriteSourceSize</key><string>{8,8}</string>",
+    )
+    (archive / "two.text").write_bytes(two_plist)
+    make_texture(archive / "texture.png")
+    output_root = tmp_path / "output"
+    ffmpeg = get_ffmpeg_exe()
+
+    def run_ffmpeg(command: list[str]) -> None:
+        subprocess.run([ffmpeg, *command[1:]], check=True, capture_output=True)
+
+    sample = Sample("orb", "two", "two.text", "texture.png", False)
+    result = export_sample(sample, gui_root, output_root, run_ffmpeg)
+
+    decoded = subprocess.run(
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-c:v",
+            "libvpx-vp9",
+            "-i",
+            str(output_root / "orb/two/preview.webm"),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    frame_size = 8 * 8 * 4
+    assert result["frame_count"] == 2
+    assert len(decoded.stdout) == 2 * frame_size
+    alpha = decoded.stdout[3::4]
+    assert 0 in alpha
+    assert any(value > 0 for value in alpha)
 
 
 def test_export_sample_encoding_failure_leaves_no_success_report(tmp_path):
