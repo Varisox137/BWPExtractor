@@ -157,6 +157,64 @@ def test_build_battle_index_uses_logical_texture_names(tmp_path):
     assert unresolved["notes"] == ["texture_unconfirmed"]
 
 
+def test_build_battle_index_reads_gb2312_and_keeps_later_orb(tmp_path):
+    gui_root = tmp_path / "gui"
+    archive = make_archive(gui_root)
+    gb2312_plist = (
+        PLIST.decode("utf-8")
+        .replace(
+            '<?xml version="1.0"?>',
+            '<?xml version="1.0" encoding="gb2312"?>',
+        )
+        .replace(
+            "<string>texture.png</string>",
+            "<string>common_roundlight_hilai_1.png</string>",
+        )
+        .replace(
+            "<key>metadata</key><dict>",
+            "<key>metadata</key><dict><key>说明</key><string>回合开始</string>",
+        )
+        .encode("gb2312")
+    )
+    orb_plist = PLIST.replace(
+        b"<string>texture.png</string>",
+        b"<string>friends_battle_fire_partical_02.png</string>",
+    )
+    (archive / "00-gb2312.text").write_bytes(gb2312_plist)
+    (archive / "99-orb.text").write_bytes(orb_plist)
+
+    index = build_battle_index(gui_root, {"friends_battle_fire_partical_02"})
+
+    assert index["turn_start"][0]["name"] == "common_roundlight_hilai_1"
+    assert index["turn_start"][0]["frame_count"] == 1
+    assert index["turn_start"][0]["status"] == "unresolved"
+    assert index["orb"][0]["name"] == "friends_battle_fire_partical_02"
+    assert index["orb"][0]["status"] == "exported"
+
+
+@pytest.mark.parametrize(
+    "invalid_xml",
+    [
+        b'<?xml version="1.0" encoding="x-unknown"?><plist/>',
+        b'<?xml version="1.0" encoding="gb2312"?><plist><dict>\xff</dict></plist>',
+    ],
+)
+def test_build_battle_index_isolates_xml_encoding_errors(tmp_path, invalid_xml):
+    gui_root = tmp_path / "gui"
+    archive = make_archive(gui_root)
+    orb_plist = PLIST.replace(
+        b"<string>texture.png</string>",
+        b"<string>friends_battle_fire_partical_02.png</string>",
+    )
+    (archive / "00-invalid.text").write_bytes(invalid_xml)
+    (archive / "99-orb.text").write_bytes(orb_plist)
+
+    index = build_battle_index(gui_root, {"friends_battle_fire_partical_02"})
+
+    assert index["orb"][0]["name"] == "friends_battle_fire_partical_02"
+    assert index["orb"][0]["status"] == "exported"
+
+
 def test_build_battle_index_records_invalid_structure_and_continues(tmp_path):
     gui_root = tmp_path / "gui"
     archive = make_archive(gui_root)

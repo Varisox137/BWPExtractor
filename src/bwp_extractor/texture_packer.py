@@ -5,6 +5,27 @@ import xml.etree.ElementTree as ET
 from PIL import Image
 
 
+_XML_ENCODING = re.compile(
+    br"^\s*<\?xml\s+[^?]*\bencoding\s*=\s*(['\"])([^'\"]+)\1",
+    re.IGNORECASE,
+)
+
+
+def parse_xml_bytes(data: bytes):
+    match = _XML_ENCODING.match(data)
+    if match is None:
+        return ET.fromstring(data)
+    try:
+        encoding = match.group(2).decode("ascii")
+        utf8_data = data.decode(encoding).encode("utf-8")
+    except (LookupError, UnicodeError) as exc:
+        raise ET.ParseError("Invalid XML encoding") from exc
+    utf8_data = (
+        utf8_data[: match.start(2)] + b"UTF-8" + utf8_data[match.end(2) :]
+    )
+    return ET.fromstring(utf8_data)
+
+
 @dataclass(frozen=True)
 class PackedFrame:
     name: str
@@ -54,7 +75,7 @@ def _parse_numbers(value, count):
 
 
 def parse_texture_atlas(data: bytes) -> TextureAtlas:
-    root = ET.fromstring(data)
+    root = parse_xml_bytes(data)
     dictionary = root.find("dict") if root.tag == "plist" else root
     if dictionary is None or dictionary.tag != "dict":
         raise ValueError("Missing plist dictionary")

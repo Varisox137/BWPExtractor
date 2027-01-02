@@ -7,7 +7,11 @@ import xml.etree.ElementTree as ET
 
 from PIL import Image, ImageDraw
 
-from bwp_extractor.texture_packer import parse_texture_atlas, render_packed_frame
+from bwp_extractor.texture_packer import (
+    parse_texture_atlas,
+    parse_xml_bytes,
+    render_packed_frame,
+)
 
 
 CATEGORIES = (
@@ -69,7 +73,7 @@ def classify_resource(name: str) -> str | None:
 
 
 def _read_texture_name(data: bytes) -> str:
-    root = ET.fromstring(data)
+    root = parse_xml_bytes(data)
     for dictionary in root.iter("dict"):
         children = iter(dictionary)
         for key, value in zip(children, children):
