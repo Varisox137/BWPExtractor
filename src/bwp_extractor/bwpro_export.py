@@ -239,23 +239,14 @@ def _export_webm(viewer: Path, skel: Path, atlas: Path, animation: str, output: 
         raise RuntimeError(f"WebM missing or empty: {output}")
 
 
-def _export_frames(
-    viewer: Path,
-    skel: Path,
-    atlas: Path,
-    animation: str,
-    output_dir: Path,
-    environment: dict | None = None,
-) -> None:
+def _decode_frames(webm: Path, output_dir: Path, environment: dict | None = None) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     result = subprocess.run([
-        str(viewer), "export", str(skel), "--atlas", str(atlas),
-        "-f", "Frames", "-o", str(output_dir), "-a", animation,
-        "--fps", "30", "--fixed-view", FIXED_VIEW,
-        "--color", "#00000000", "--no-progress",
+        get_ffmpeg_exe(), "-y", "-c:v", "libvpx-vp9", "-i", str(webm),
+        "-fps_mode", "passthrough", str(output_dir / "%06d.png"),
     ], env=environment if environment is not None else _subprocess_env(), timeout=300, capture_output=True, text=True)
     if result.returncode != 0:
-        raise RuntimeError(f"Spine frame export failed: {result.returncode}: {result.stderr or result.stdout or ''}")
+        raise RuntimeError(f"ffmpeg frame decode failed: {result.returncode}: {result.stderr or result.stdout or ''}")
 
 
 def _track_complete(root: Path, kind: str, track: dict) -> bool:
@@ -396,9 +387,10 @@ def export_source(
             selected_tracks.append(("cutin", cutin))
         tracks = {}
         for kind, animation in selected_tracks:
-            _export_webm(session.viewer, skel, atlas, animation, temporary / f"{kind}.webm", environment)
+            webm = temporary / f"{kind}.webm"
+            _export_webm(session.viewer, skel, atlas, animation, webm, environment)
             frames_dir = temporary / f"{kind}-frames"
-            _export_frames(session.viewer, skel, atlas, animation, frames_dir, environment)
+            _decode_frames(webm, frames_dir, environment)
             sheet = write_sprite_sheet(frames_dir, kind, 30, is_loop_track(animation))
             tracks[kind] = {
                 **sheet,

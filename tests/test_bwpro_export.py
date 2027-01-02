@@ -26,8 +26,25 @@ from bwp_extractor.bwpro_export import (
 
 def make_frames(directory: Path) -> None:
     directory.mkdir(parents=True, exist_ok=True)
-    for index in (1, 2):
-        Image.new("RGBA", (2, 3), (index, 0, 0, 255)).save(directory / f"{index}.png")
+    for index in (2, 1):
+        Image.new("RGBA", (2, 3), (index, 0, 0, 255)).save(directory / f"{index:06d}.png")
+
+
+def fake_export_files(command: list[str], *, empty_frames_for: str | None = None) -> SimpleNamespace:
+    if "export" in command:
+        assert command[command.index("-f") + 1] == "Custom"
+        output = Path(command[command.index("-o") + 1])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"webm")
+    else:
+        assert command[command.index("-c:v") + 1] == "libvpx-vp9"
+        source = Path(command[command.index("-i") + 1])
+        output = Path(command[-1]).parent
+        if source.stem == empty_frames_for:
+            output.mkdir(parents=True, exist_ok=True)
+        else:
+            make_frames(output)
+    return SimpleNamespace(returncode=0)
 
 
 def test_collect_saved_exact_duplicates_and_non_numeric(tmp_path: Path):
@@ -162,13 +179,7 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
         environments.append(kwargs["env"])
         if "query" in command:
             return SimpleNamespace(returncode=0, stdout="Name\tDuration\nborn_break\t2\nbattlestand\t3\n")
-        output = Path(command[command.index("-o") + 1])
-        if command[command.index("-f") + 1] == "Frames":
-            make_frames(output)
-        else:
-            output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_bytes(b"webm")
-        return SimpleNamespace(returncode=0)
+        return fake_export_files(command)
 
     original_run = export_module.subprocess.run
     original_env = export_module._subprocess_env
@@ -189,20 +200,22 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     assert (tmp_path / "out/28105/cutin.png").is_file()
     exports = [command for command in commands if "export" in command]
     webms = [command for command in exports if command[command.index("-f") + 1] == "Custom"]
-    frames = [command for command in exports if command[command.index("-f") + 1] == "Frames"]
+    decodes = [command for command in commands if "-c:v" in command]
     assert len(webms) == 2
-    assert len(frames) == 2
+    assert len(decodes) == 2
+    assert not any("Frames" in command for command in commands)
     assert {command[command.index("-a") + 1] for command in webms} == {"battlestand", "born_break"}
-    assert {command[command.index("-a") + 1] for command in frames} == {"battlestand", "born_break"}
+    assert {Path(command[command.index("-i") + 1]).name for command in decodes} == {"field.webm", "cutin.webm"}
     for command in exports:
         assert command[command.index("--fixed-view") + 1] == "w=2048,h=2048,x=0,y=0,s=2"
         assert command[command.index("--color") + 1] == "#00000000"
     for command in webms:
         assert command[command.index("--ff-pixfmt") + 1] == "yuva420p"
         assert "-crf 4" in command[command.index("--ff-args") + 1]
-    for command in frames:
-        assert command[command.index("--fps") + 1] == "30"
-        assert "--no-progress" in command
+    for command in decodes:
+        assert command[0] == str(export_module.get_ffmpeg_exe())
+        assert command[command.index("-c:v") + 1] == "libvpx-vp9"
+        assert Path(command[-1]).name == "%06d.png"
     assert len(environments) == 5
     assert all(item is environment for item in environments)
     document = json.loads((tmp_path / "out/28105/animation.json").read_text(encoding="utf-8"))
@@ -218,6 +231,7 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     assert field["file"] == "field.webm"
     assert field["image"] == "field.png"
     assert field["frame_count"] == 2
+    assert [frame["file"] for frame in field["frames"]] == ["000001.png", "000002.png"]
     assert field["loop"] is True
     assert field["fps"] == 30
     assert field["source_rect"] == [0, 0, 2048, 2048]
@@ -228,6 +242,7 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     assert cutin["file"] == "cutin.webm"
     assert cutin["image"] == "cutin.png"
     assert cutin["frame_count"] == 2
+    assert [frame["file"] for frame in cutin["frames"]] == ["000001.png", "000002.png"]
     assert cutin["loop"] is False
     assert cutin["fps"] == 30
     assert cutin["source_rect"] == [0, 0, 2048, 2048]
@@ -290,13 +305,7 @@ def test_export_source_marks_missing_cutin(tmp_path: Path, animation: str):
         commands.append(command)
         if "query" in command:
             return SimpleNamespace(returncode=0, stdout=f"Name\tDuration\n{animation}\t3\n")
-        output = Path(command[command.index("-o") + 1])
-        if command[command.index("-f") + 1] == "Frames":
-            make_frames(output)
-        else:
-            output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_bytes(b"webm")
-        return SimpleNamespace(returncode=0)
+        return fake_export_files(command)
 
     original_run = export_module.subprocess.run
     export_module.subprocess.run = fake_run
@@ -316,6 +325,8 @@ def test_export_source_marks_missing_cutin(tmp_path: Path, animation: str):
     assert set(document["tracks"]) == {"field"}
     assert document["tracks"]["field"]["name"] == animation
     assert {command[command.index("-a") + 1] for command in commands if "export" in command} == {animation}
+    assert len([command for command in commands if "-c:v" in command]) == 1
+    assert not any("Frames" in command for command in commands)
     assert export_source(source, session, tmp_path / "out") == "skipped"
 
 
@@ -341,13 +352,7 @@ def test_export_source_allows_born_track_for_field_and_cutin(tmp_path: Path, ani
         commands.append(command)
         if "query" in command:
             return SimpleNamespace(returncode=0, stdout=f"Name\tDuration\n{animation}\t2\n")
-        output = Path(command[command.index("-o") + 1])
-        if command[command.index("-f") + 1] == "Frames":
-            make_frames(output)
-        else:
-            output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_bytes(b"webm")
-        return SimpleNamespace(returncode=0)
+        return fake_export_files(command)
 
     original_run = export_module.subprocess.run
     export_module.subprocess.run = fake_run
@@ -368,8 +373,13 @@ def test_export_source_allows_born_track_for_field_and_cutin(tmp_path: Path, ani
     assert document["tracks"]["field"]["name"] == animation
     assert document["tracks"]["cutin"]["name"] == animation
     exports = [command for command in commands if "export" in command]
-    assert len(exports) == 4
-    assert {command[command.index("-a") + 1] for command in exports} == {animation}
+    webms = [command for command in exports if command[command.index("-f") + 1] == "Custom"]
+    decodes = [command for command in commands if "-c:v" in command]
+    assert len(webms) == 2
+    assert len(decodes) == 2
+    assert not any("Frames" in command for command in commands)
+    assert {command[command.index("-a") + 1] for command in webms} == {animation}
+    assert {Path(command[command.index("-i") + 1]).name for command in decodes} == {"field.webm", "cutin.webm"}
     assert export_source(source, session, tmp_path / "out") == "skipped"
 
 
@@ -397,16 +407,7 @@ def test_export_source_rejects_incomplete_sprite_sheet(tmp_path: Path):
     def fake_run(command, **kwargs):
         if "query" in command:
             return SimpleNamespace(returncode=0, stdout="Name\tDuration\nborn_break\t2\nbattlestand\t3\n")
-        output = Path(command[command.index("-o") + 1])
-        if command[command.index("-f") + 1] == "Frames":
-            if command[command.index("-a") + 1] == "battlestand":
-                make_frames(output)
-            else:
-                output.mkdir(parents=True, exist_ok=True)
-        else:
-            output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_bytes(b"new-webm")
-        return SimpleNamespace(returncode=0)
+        return fake_export_files(command, empty_frames_for="cutin")
 
     original_run = export_module.subprocess.run
     export_module.subprocess.run = fake_run
@@ -479,13 +480,7 @@ def test_export_source_validates_manifest_and_atomic_failure(tmp_path: Path):
         calls.append(command)
         if "query" in command:
             return SimpleNamespace(returncode=0, stdout="Name\tDuration\nbattlestand\t1\n")
-        output = Path(command[command.index("-o") + 1])
-        if command[command.index("-f") + 1] == "Frames":
-            make_frames(output)
-        else:
-            output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_bytes(b"new-webm")
-        return SimpleNamespace(returncode=0)
+        return fake_export_files(command)
 
     try:
         (tmp_path / "out/28105").mkdir(parents=True)
