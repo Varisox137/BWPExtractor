@@ -61,7 +61,7 @@ uv run python scripts/extract_all.py E:/yysbwp_data/com.netease.yysbwp/files/net
 uv run python scripts/export_battle_assets.py --gui-root output/Documents_res_gui_20261104_125208 --output output/battle-assets
 ```
 
-七类资源术语为 `invocations`（灵咒）、`orb`（鬼火）、`assault_boosts`（出击增益）、`player_frames`（牌手头像框）、`turn_start`（回合开始）、`battle_themes`（对局主题）和 `cardbacks`（卡背）。每项的 sprite sheet（`sheet.png`）及 `asset.json` 是正式播放格式，`preview.webm` 仅供预览；`reports/contact-sheet.png` 汇总全部逻辑帧。可选 `--fps` 默认值为 24，该默认值尚不代表原版时序。
+七类资源术语为 `invocations`（灵咒）、`orb`（鬼火）、`assault_boosts`（出击增益）、`player_frames`（牌手头像框）、`turn_start`（回合开始）、`battle_themes`（对局主题）和 `cardbacks`（卡背）。每项的 sprite sheet（`sheet.png`）及 `asset.json` 是正式播放格式，`preview.webm` 仅供预览并使用 VP9 CRF 0 编码；`reports/contact-sheet.png` 汇总全部逻辑帧。可选 `--fps` 默认值为 24，该默认值尚不代表原版时序。
 
 可用 `--names names.json` 提供名称映射。文件为 JSON 对象，键是 8 位十六进制条目签名，值是相对资源路径，例如：
 

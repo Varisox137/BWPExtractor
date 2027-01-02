@@ -382,7 +382,7 @@ def test_export_sample_writes_sheet_report_and_webm(tmp_path):
         concat_texts.append(concat_path.read_text(encoding="utf-8"))
         assert "libvpx-vp9" in command
         assert "yuva420p" in command
-        assert command[command.index("-crf") + 1] == "4"
+        assert command[command.index("-crf") + 1] == "0"
         assert command[command.index("-b:v") + 1] == "0"
         assert "-framerate" not in command
         assert command[command.index("-r") + 1] == "24"

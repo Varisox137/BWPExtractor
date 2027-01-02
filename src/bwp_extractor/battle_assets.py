@@ -282,7 +282,7 @@ def export_sample(
         "-pix_fmt",
         "yuva420p",
         "-crf",
-        "4",
+        "0",
         "-b:v",
         "0",
         str(preview_path),
