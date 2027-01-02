@@ -65,7 +65,7 @@ def write_sprite_sheet(frames_dir: Path, stem: str, fps: int, loop: bool) -> dic
                         "index": index,
                     }
                 )
-            sheet.save(output_dir / filename)
+            sheet.save(output_dir / filename, compress_level=1)
         pages.append(
             {
                 "page": page,

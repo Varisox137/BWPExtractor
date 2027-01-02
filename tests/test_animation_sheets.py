@@ -80,6 +80,24 @@ def test_write_sprite_sheet_paginates_frames_and_writes_metadata(tmp_path):
         assert second_page.getpixel((8, 0)) == (18, 237, 54, 255)
 
 
+def test_write_sprite_sheet_saves_pages_with_fast_png_compression(
+    tmp_path, monkeypatch
+):
+    make_frame(tmp_path / "1.png", 1)
+    original_save = Image.Image.save
+    sheet_save_params = []
+
+    def recording_save(image, fp, format=None, **params):
+        if Path(fp).name == "cutin.png":
+            sheet_save_params.append(params)
+        return original_save(image, fp, format=format, **params)
+
+    monkeypatch.setattr(Image.Image, "save", recording_save)
+    write_sprite_sheet(tmp_path, "cutin", 30, False)
+
+    assert sheet_save_params == [{"compress_level": 1}]
+
+
 def test_write_sprite_sheet_rejects_empty_directory(tmp_path):
     with pytest.raises(ValueError):
         write_sprite_sheet(tmp_path, "cutin", 30, False)
