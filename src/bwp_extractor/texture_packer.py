@@ -81,7 +81,7 @@ def parse_texture_atlas(data: bytes) -> TextureAtlas:
 
     metadata = document.get("metadata", {})
     texture_name = metadata.get("textureFileName", "")
-    if not texture_name:
+    if not isinstance(texture_name, str) or not texture_name:
         raise ValueError("Missing texture_name")
     texture_size = _parse_numbers(metadata.get("size"), 2)
     if texture_size[0] <= 0 or texture_size[1] <= 0:

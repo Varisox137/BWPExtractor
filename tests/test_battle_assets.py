@@ -169,6 +169,38 @@ def test_build_battle_index_records_invalid_structure_and_continues(tmp_path):
     ]
 
 
+def test_build_battle_index_records_non_string_texture_name_and_continues(tmp_path):
+    gui_root = tmp_path / "gui"
+    archive = make_archive(gui_root)
+    invalid_plist = PLIST.replace(
+        b"<string>texture.png</string>", b"<integer>7</integer>"
+    )
+    valid_plist = PLIST.replace(
+        b"<string>texture.png</string>",
+        b"<string>friends_battle_fire_partical_02.png</string>",
+    )
+    (archive / "common_roundlight_hilai_1.text").write_bytes(invalid_plist)
+    (archive / "zz-valid.text").write_bytes(valid_plist)
+
+    index = build_battle_index(gui_root, {"friends_battle_fire_partical_02"})
+
+    assert index["turn_start"] == [
+        {
+            "name": "common_roundlight_hilai_1",
+            "category": "turn_start",
+            "source_archive": "gui.npk",
+            "source_entry": "common_roundlight_hilai_1",
+            "metadata_path": "common_roundlight_hilai_1.text",
+            "texture_references": [],
+            "frame_count": 0,
+            "status": "unresolved",
+            "notes": ["invalid_metadata"],
+        }
+    ]
+    assert index["orb"][0]["name"] == "friends_battle_fire_partical_02"
+    assert index["orb"][0]["status"] == "exported"
+
+
 def test_export_sample_writes_sheet_report_and_webm(tmp_path):
     gui_root = tmp_path / "gui"
     archive = make_archive(gui_root)

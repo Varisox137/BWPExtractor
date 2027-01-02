@@ -73,7 +73,7 @@ def build_battle_index(gui_root: Path, exported: set[str]) -> dict:
             atlas = parse_texture_atlas(data)
         except ET.ParseError:
             continue
-        except Exception:
+        except (ValueError, KeyError, TypeError, AttributeError):
             texture_name = _read_texture_name(data)
             frame_count = 0
             notes = ["invalid_metadata"]
@@ -81,10 +81,11 @@ def build_battle_index(gui_root: Path, exported: set[str]) -> dict:
             texture_name = atlas.texture_name
             frame_count = len(atlas.frames)
             notes = []
-        category = classify_resource(texture_name)
+        classification_name = texture_name or metadata_path.name
+        category = classify_resource(classification_name)
         if category is None:
             continue
-        name = Path(texture_name.replace("\\", "/")).stem
+        name = Path(classification_name.replace("\\", "/")).stem
         is_exported = not notes and name in exported
         if not notes and not is_exported:
             notes = ["texture_unconfirmed"]
@@ -95,7 +96,7 @@ def build_battle_index(gui_root: Path, exported: set[str]) -> dict:
                 "source_archive": "gui.npk",
                 "source_entry": metadata_path.stem,
                 "metadata_path": metadata_path.name,
-                "texture_references": [texture_name],
+                "texture_references": [texture_name] if texture_name else [],
                 "frame_count": frame_count,
                 "status": "exported" if is_exported else "unresolved",
                 "notes": notes,
