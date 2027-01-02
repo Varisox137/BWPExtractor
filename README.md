@@ -108,13 +108,19 @@ uv run python scripts/merge_review_batches.py --output-root output
 
 复核 GUI 保留全部候选，缩略图只在视口附近加载并缓存，滚动时自动继续加载，避免 saved 较多时重复解码全部大图。
 
-`export_bwpro_animations.py` 将上述统一批次中所有人工 `saved` 和算法 `exact` 的数字动画统一导出为可直接播放的 WebM 与浏览器索引：
+`export_bwpro_animations.py` 将上述统一批次中所有人工 `saved` 和算法 `exact` 的数字动画统一导出为 WebM、分页 sprite sheet 与浏览器索引：
 
 ```bash
 uv run python scripts/export_bwpro_animations.py --output-root output --output output/bwpro-animations --viewer .tools/SpineViewer/SpineViewerCLI.exe
 ```
 
-每项只包含 `animation.json` 和 `field.webm`，field 优先使用 `battlestand/idle1`；`battlestand/idle1/deck_idle/idle` 循环播放，`born` 等其他轨道单次播放，旧 loop 元数据会迁移且无需重编码；导出使用固定 `2048×2048`、`s=2` 视窗（保持 1024 基准构图并提高像素密度）、带透明背景的 VP9 Profile 0 `yuva420p` 和 `CRF 4`，兼顾画面细节与系统播放器兼容性。清单使用 `schema_version: 2`，旧双轨道、低分辨率或不透明产物会自动重导并移除 `cutin.webm`。全局包含 `animations.json`、`animations.js`、`index.html`、`id-map.json` 与 `reports/export.json`。`index.html` 可直接双击播放，不依赖本地服务器；`id-map.json` 只删除废弃的 `cutin` 段，保留 field、card_art 和其他已有人工内容。已有完整产物会跳过，`--force` 可重导，`--atlas`、`--limit` 可缩小范围。数字 ID 与 BWPro 的式神/卡牌 ID 必须在 `id-map.json` 中人工确认，未确认时不自动启用。
+每项包含 `animation.json` 和 field 轨道的 `field.webm`、`field.png`；存在适用的 cut-in 候选时追加 `cutin.webm`、`cutin.png`。sprite sheet 每页最多 16 帧、每行 4 列，第二页起依次命名为 `field-02.png`、`field-03.png` 或 `cutin-02.png`、`cutin-03.png`；`animation.json` 的 `tracks.field` 和 `tracks.cutin` 显式记录页面、帧号、固定 `rect`、帧率和循环方式。sprite sheet 及其帧元数据是 BWPro 的正式播放格式，WebM 用于浏览器预览。
+
+field 优先使用 `battlestand/idle1`；`battlestand/idle1/deck_idle/idle` 循环播放，`born` 等其他轨道单次播放，旧 loop 元数据会迁移且无需重编码。cut-in 在排除 field 后依次选择 `born_break`、`born`、其他 `born_*`，最后回退到首个非循环轨道，并始终以 `loop: false` 单次播放。没有适用候选时保留 field，不生成 cut-in 文件，也不拿 field 冒充；清单以 `cutin_status: missing_cutin` 明确标记。未映射或资源缺失时，播放端应回退静态卡图。
+
+导出使用固定 `2048×2048`、`s=2` 视窗（保持 1024 基准构图并提高像素密度）、带透明背景的 VP9 Profile 0 `yuva420p` 和 `CRF 4`，兼顾画面细节与系统播放器兼容性。清单使用 `schema_version: 2`。全局包含 `animations.json`、`animations.js`、`index.html`、`id-map.json` 与 `reports/export.json`。`index.html` 可直接双击播放，不依赖本地服务器。已有完整产物会跳过，`--force` 可重导，`--atlas`、`--limit` 可缩小范围。
+
+`id-map.json` 为每项保留 field、card_art 和 cut-in 映射，缺省 cut-in 项为 `{"kind": "card", "id": null}`；重复导出不会覆盖已有人工映射。原版数字 ID 与 BWPro 的式神/觉醒卡牌 ID 必须人工确认，未知关系保持 `null`，未确认时不自动启用动画。
 
 `dedup_output.py` 对已有输出按 SHA-256 去重，默认根目录为 `output`，也可显式指定：
 
