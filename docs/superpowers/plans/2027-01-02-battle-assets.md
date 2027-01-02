@@ -168,8 +168,8 @@ Expected: FAIL，提示模块或导出函数不存在。
 1. 读取并解析 `gui_root/raw/gui.npk/<metadata>` 和纹理。
 2. 按 plist 顺序渲染到 `<category>/<name>/frames/<原 frame stem>.png`。
 3. 以 `ceil(sqrt(frame_count))` 为列数，将所有逻辑帧写入 `sheet.png`，帧尺寸使用统一的 `source_size`。
-4. 写 `asset.json`，包含 `schema_version=1`、`name/category/animated/fps/loop/canvas_size/frame_count/image/frame_width/frame_height/columns/pages/frames/preview/source`。
-5. 用 concat 文件按 plist 顺序编码 WebM，命令包含 `-framerate 24`、`libvpx-vp9`、`yuva420p`、`-crf 4` 和 `-b:v 0`；编码失败时抛出 `RuntimeError`，不留下成功报告。
+4. 写 `asset.json`，包含 `schema_version=1`、`name/category/animated/fps/loop/canvas_size/frame_count/image/frame_width/frame_height/columns/pages/frames/preview/source`；`canvas_size` 固定为单帧逻辑画布的 `[frame_width, frame_height]`，不是整张 sheet 尺寸。
+5. 用 concat 文件按 plist 顺序编码 WebM，命令包含输出参数 `-r 24`、`libvpx-vp9`、`yuva420p`、`-crf 4` 和 `-b:v 0`；编码失败时抛出 `RuntimeError`，不留下成功报告。
 6. 返回 `{"status": "exported", "category": sample.category, "name": sample.name, "frame_count": N, "frame_paths": [...], "fps": fps, "loop": sample.loop}`，供联系表使用。
 
 `pages` 首期只有一页：`[{"page": 0, "file": "sheet.png", "frames": [0..N-1]}]`。`frames` 每项包含 `file`、`duration_ms`、`page`、`rect=[tile_x, tile_y, frame_width, frame_height]`。`source` 同时记录 `archive="gui.npk"`、`metadata`、`texture`。
@@ -178,7 +178,7 @@ Expected: FAIL，提示模块或导出函数不存在。
 
 `classify_resource` 只使用明确规则：鬼火原始名、`combat/bg_lingzhou`、出击 buff 条目、`touxiangkuang`/`frame_head`、`common_roundlight`、明确 battle 场景路径、`cardback`/`card_back`。无关活动 UI 不得仅凭 `battle` 一词归入主题。
 
-`build_battle_index` 扫描 `gui_root/raw/gui.npk/*.text`，仅接受能由 Task 1 解析的 plist；每条记录保留设计要求的 `name/category/source_archive/source_entry/metadata_path/texture_references/frame_count/status/notes`。`exported` 集合中的两个样例标为 exported，其余含未确认纹理引用的记录标为 unresolved，并注明 `texture_unconfirmed`。返回 `{category: [...]}`，七类均初始化。
+`build_battle_index` 扫描 `gui_root/raw/gui.npk/*.text`，仅接受能由 Task 1 解析的 plist；分类和样例匹配使用 plist `textureFileName` 的逻辑文件名 stem，而不是哈希 metadata 文件名。每条记录保留设计要求的 `name/category/source_archive/source_entry/metadata_path/texture_references/frame_count/status/notes`，其中 `name` 为逻辑名，`source_entry` 为 metadata 文件 stem。`exported` 集合中的两个样例标为 exported，其余含未确认纹理引用的记录标为 unresolved，并注明 `texture_unconfirmed`。单个 XML 结构异常只记录该文件的 `invalid_metadata`，不得中断其他条目。返回 `{category: [...]}`，七类均初始化。
 
 - [ ] **Step 5: 运行索引与导出测试**
 
