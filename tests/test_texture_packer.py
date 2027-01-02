@@ -1,3 +1,5 @@
+import xml.etree.ElementTree as ET
+
 import pytest
 from PIL import Image
 
@@ -6,9 +8,9 @@ from bwp_extractor.texture_packer import parse_texture_atlas, render_packed_fram
 
 PLIST = b'''<?xml version="1.0"?><plist><dict>
 <key>frames</key><dict><key>demo.png</key><dict>
-<key>spriteOffset</key><string>{2,3}</string>
-<key>spriteSize</key><string>{2,2}</string>
-<key>spriteSourceSize</key><string>{5,6}</string>
+<key>spriteOffset</key><string>{1,-1}</string>
+<key>spriteSize</key><string>{2,3}</string>
+<key>spriteSourceSize</key><string>{6,7}</string>
 <key>textureRect</key><string>{{7,11},{2,3}}</string>
 <key>textureRotated</key><true/>
 </dict></dict>
@@ -19,8 +21,8 @@ PLIST = b'''<?xml version="1.0"?><plist><dict>
 
 def make_texture():
     texture = Image.new("RGBA", (20, 20), (0, 0, 0, 0))
-    texture.putpixel((7, 11), (255, 0, 0, 255))
-    texture.putpixel((8, 13), (0, 255, 0, 255))
+    texture.putpixel((7, 11), (200, 100, 50, 128))
+    texture.putpixel((8, 12), (0, 255, 0, 255))
     return texture
 
 
@@ -30,32 +32,45 @@ def test_parse_and_render_rotated_frame():
     assert frame.name == "demo.png"
     assert frame.rect == (7, 11, 2, 3)
     assert frame.rotated is True
-    assert frame.offset == (2, 3)
-    assert frame.size == (2, 2)
-    assert frame.source_size == (5, 6)
+    assert frame.offset == (1, -1)
+    assert frame.size == (2, 3)
+    assert frame.source_size == (6, 7)
     assert atlas.texture_name == "demo.png"
     assert atlas.texture_size == (20, 20)
 
     result = render_packed_frame(make_texture(), frame)
-    assert result.size == (5, 6)
-    assert result.getpixel((2, 4)) == (255, 0, 0, 255)
-    assert result.getpixel((4, 3)) == (0, 255, 0, 255)
+    assert result.size == (6, 7)
+    assert result.getpixel((3, 5)) == (200, 100, 50, 128)
+    assert result.getpixel((4, 4)) == (0, 255, 0, 255)
     assert result.getpixel((0, 0)) == (0, 0, 0, 0)
 
 
 def test_render_unrotated_frame_does_not_swap_dimensions():
-    plist = PLIST.replace(b"<true/>", b"<false/>").replace(
-        b"<key>spriteSize</key><string>{2,2}</string>",
-        b"<key>spriteSize</key><string>{2,3}</string>",
-    )
+    plist = PLIST.replace(b"<true/>", b"<false/>")
     frame = parse_texture_atlas(plist).frames[0]
 
     result = render_packed_frame(make_texture(), frame)
 
-    assert result.size == (5, 6)
-    assert result.getpixel((2, 3)) == (255, 0, 0, 255)
-    assert result.getpixel((3, 5)) == (0, 255, 0, 255)
+    assert result.size == (6, 7)
+    assert result.getpixel((3, 3)) == (200, 100, 50, 128)
+    assert result.getpixel((4, 4)) == (0, 255, 0, 255)
     assert result.getpixel((0, 0)) == (0, 0, 0, 0)
+
+
+def test_packed_sprite_size_mismatch_fails_explicitly():
+    plist = PLIST.replace(
+        b"<key>spriteSize</key><string>{2,3}</string>",
+        b"<key>spriteSize</key><string>{9,9}</string>",
+    )
+    frame = parse_texture_atlas(plist).frames[0]
+
+    with pytest.raises(ValueError, match="Packed sprite size mismatch"):
+        render_packed_frame(make_texture(), frame)
+
+
+def test_malformed_xml_fails_explicitly():
+    with pytest.raises(ET.ParseError):
+        parse_texture_atlas(b"<plist><dict>")
 
 
 def test_missing_frames_fails_explicitly():

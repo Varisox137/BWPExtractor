@@ -91,9 +91,14 @@ def parse_texture_atlas(data: bytes) -> TextureAtlas:
 
 def render_packed_frame(texture: Image.Image, frame: PackedFrame) -> Image.Image:
     x, y, width, height = frame.rect
-    sprite = texture.crop((x, y, x + width, y + height))
+    crop_width, crop_height = (height, width) if frame.rotated else (width, height)
+    sprite = texture.crop((x, y, x + crop_width, y + crop_height))
     if frame.rotated:
         sprite = sprite.transpose(Image.Transpose.ROTATE_90)
+    if sprite.size != frame.size:
+        raise ValueError(f"Packed sprite size mismatch: {frame.name}")
+    left = round((frame.source_size[0] - frame.size[0]) / 2 + frame.offset[0])
+    top = round((frame.source_size[1] - frame.size[1]) / 2 - frame.offset[1])
     canvas = Image.new("RGBA", frame.source_size, (0, 0, 0, 0))
-    canvas.paste(sprite, frame.offset, sprite)
+    canvas.paste(sprite, (left, top))
     return canvas
