@@ -181,14 +181,15 @@ def select_field_track(names: list[str]) -> str:
     return next((name for name in ("battlestand", "idle1") if name in names), names[0])
 
 
-def select_cutin_track(names: list[str]) -> str | None:
+def select_cutin_track(names: list[str], field: str | None = None) -> str | None:
+    candidates = [name for name in names if name != field]
     for preferred in ("born_break", "born"):
-        if preferred in names:
+        if preferred in candidates:
             return preferred
-    born = next((name for name in names if name.startswith("born_")), None)
+    born = next((name for name in candidates if name.startswith("born_")), None)
     if born is not None:
         return born
-    return next((name for name in names if not is_loop_track(name)), None)
+    return next((name for name in candidates if not is_loop_track(name)), None)
 
 
 def is_loop_track(name: str) -> bool:
@@ -385,7 +386,7 @@ def export_source(
     skel, atlas, _ = session._candidate_bundle()
     names = _query_animations(session.viewer, skel, environment)
     field = select_field_track(names)
-    cutin = select_cutin_track(names)
+    cutin = select_cutin_track(names, field=field)
     temporary = destination.with_name(f".{destination.name}.tmp")
     if temporary.exists():
         shutil.rmtree(temporary)

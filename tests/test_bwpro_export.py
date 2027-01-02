@@ -130,6 +130,11 @@ def test_animation_name_parsing_and_track_preferences():
     assert export_module.select_cutin_track(["battlestand", "attack", "idle1"]) == "attack"
     assert export_module.select_cutin_track(["battlestand", "idle1", "deck_idle", "idle"]) is None
     assert export_module.select_cutin_track([]) is None
+    assert export_module.select_cutin_track(["born"], field="born") is None
+    assert export_module.select_cutin_track(["attack"], field="attack") is None
+    assert export_module.select_cutin_track(["born", "attack"], field="attack") == "born"
+    assert export_module.select_cutin_track(["born_other", "attack"], field="attack") == "born_other"
+    assert export_module.select_cutin_track(["born", "attack"], field="born") == "attack"
 
 
 def test_export_source_writes_webm_and_player_files(tmp_path: Path):
@@ -261,7 +266,8 @@ def test_export_source_writes_webm_and_player_files(tmp_path: Path):
     assert "video.loop=false" in player
 
 
-def test_export_source_marks_missing_cutin(tmp_path: Path):
+@pytest.mark.parametrize("animation", ["battlestand", "born", "attack"])
+def test_export_source_marks_missing_cutin(tmp_path: Path, animation: str):
     source = AnimationSource(
         tmp_path / "batch", "sample.npk", "aaaaaaaa", "skel", "cccccccc", 0, "28105.png", "saved",
     )
@@ -281,7 +287,7 @@ def test_export_source_marks_missing_cutin(tmp_path: Path):
     def fake_run(command, **kwargs):
         commands.append(command)
         if "query" in command:
-            return SimpleNamespace(returncode=0, stdout="Name\tDuration\nbattlestand\t3\n")
+            return SimpleNamespace(returncode=0, stdout=f"Name\tDuration\n{animation}\t3\n")
         output = Path(command[command.index("-o") + 1])
         if command[command.index("-f") + 1] == "Frames":
             make_frames(output)
@@ -306,7 +312,8 @@ def test_export_source_marks_missing_cutin(tmp_path: Path):
     document = json.loads((root / "animation.json").read_text(encoding="utf-8"))
     assert document["cutin_status"] == "missing_cutin"
     assert set(document["tracks"]) == {"field"}
-    assert {command[command.index("-a") + 1] for command in commands if "export" in command} == {"battlestand"}
+    assert document["tracks"]["field"]["name"] == animation
+    assert {command[command.index("-a") + 1] for command in commands if "export" in command} == {animation}
     assert export_source(source, session, tmp_path / "out") == "skipped"
 
 
@@ -494,6 +501,13 @@ def test_manifest_complete_validates_multipage_sprite_sheets(tmp_path: Path):
     manifest.write_text(json.dumps(document), encoding="utf-8")
 
     assert _manifest_complete(manifest)
+    second_page = root / "field-02.png"
+    second_page_bytes = second_page.read_bytes()
+    second_page.unlink()
+    assert not _manifest_complete(manifest)
+    second_page.write_bytes(second_page_bytes)
+    assert _manifest_complete(manifest)
+
     legacy = deepcopy(document)
     legacy["tracks"]["field"] = {"name": "battlestand", "file": "field.webm"}
     manifest.write_text(json.dumps(legacy), encoding="utf-8")
