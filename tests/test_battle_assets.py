@@ -157,6 +157,69 @@ def test_build_battle_index_uses_logical_texture_names(tmp_path):
     assert unresolved["notes"] == ["texture_unconfirmed"]
 
 
+def test_build_battle_index_falls_back_to_independent_atlas_frames(tmp_path):
+    gui_root = tmp_path / "gui"
+    archive = make_archive(gui_root)
+    frame_plist = (
+        MULTI_PLIST.replace(
+            b"<key>first.png</key>",
+            b"<key>gui/ui/combat/bg_lingzhou.png</key>",
+        )
+        .replace(
+            b"<key>second.png</key>",
+            b"<key>gui/ui/combat/bg_cardbuff.png</key>",
+        )
+        .replace(
+            b"<key>third.png</key>",
+            b"<key>gui/ui/common/img_touxiangkuang.png</key>",
+        )
+    )
+    atlases = (
+        ("00-combat.text", "combat.png"),
+        ("01-orb.text", "friends_battle_fire_partical_02.png"),
+        ("02-turn.text", "common_roundlight_hilai_1.png"),
+    )
+    for metadata, texture_name in atlases:
+        plist = frame_plist.replace(
+            b"<string>texture.png</string>",
+            f"<string>{texture_name}</string>".encode(),
+        )
+        (archive / metadata).write_bytes(plist)
+
+    index = build_battle_index(
+        gui_root,
+        {"friends_battle_fire_partical_02", "common_roundlight_hilai_1"},
+    )
+
+    assert index["invocations"] == [
+        {
+            "name": "bg_lingzhou",
+            "category": "invocations",
+            "source_archive": "gui.npk",
+            "source_entry": "00-combat",
+            "metadata_path": "00-combat.text",
+            "texture_references": ["combat.png"],
+            "frame_count": 1,
+            "status": "unresolved",
+            "notes": ["texture_unconfirmed"],
+        }
+    ]
+    assert [entry["name"] for entry in index["assault_boosts"]] == ["bg_cardbuff"]
+    assert [entry["name"] for entry in index["player_frames"]] == [
+        "img_touxiangkuang"
+    ]
+    assert [
+        (entry["name"], entry["frame_count"], entry["status"])
+        for entry in index["orb"]
+    ] == [("friends_battle_fire_partical_02", 3, "exported")]
+    assert [
+        (entry["name"], entry["frame_count"], entry["status"])
+        for entry in index["turn_start"]
+    ] == [("common_roundlight_hilai_1", 3, "exported")]
+    assert index["battle_themes"] == []
+    assert index["cardbacks"] == []
+
+
 def test_build_battle_index_reads_gb2312_and_keeps_later_orb(tmp_path):
     gui_root = tmp_path / "gui"
     archive = make_archive(gui_root)

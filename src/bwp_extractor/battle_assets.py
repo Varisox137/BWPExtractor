@@ -105,25 +105,39 @@ def build_battle_index(gui_root: Path, exported: set[str]) -> dict:
             notes = []
         classification_name = texture_name or metadata_path.name
         category = classify_resource(classification_name)
-        if category is None:
-            continue
-        name = Path(classification_name.replace("\\", "/")).stem
-        is_exported = not notes and name in exported
-        if not notes and not is_exported:
-            notes = ["texture_unconfirmed"]
-        index[category].append(
-            {
-                "name": name,
-                "category": category,
-                "source_archive": "gui.npk",
-                "source_entry": metadata_path.stem,
-                "metadata_path": metadata_path.name,
-                "texture_references": [texture_name] if texture_name else [],
-                "frame_count": frame_count,
-                "status": "exported" if is_exported else "unresolved",
-                "notes": notes,
-            }
-        )
+        candidates = []
+        if category is not None:
+            candidates.append((classification_name, category, frame_count, notes))
+        elif not notes:
+            for frame in atlas.frames:
+                frame_category = classify_resource(frame.name)
+                if frame_category is not None:
+                    candidates.append(
+                        (frame.name, frame_category, 1, ["texture_unconfirmed"])
+                    )
+        for (
+            candidate_name,
+            candidate_category,
+            candidate_frames,
+            candidate_notes,
+        ) in candidates:
+            name = Path(candidate_name.replace("\\", "/")).stem
+            is_exported = not candidate_notes and name in exported
+            if not candidate_notes and not is_exported:
+                candidate_notes = ["texture_unconfirmed"]
+            index[candidate_category].append(
+                {
+                    "name": name,
+                    "category": candidate_category,
+                    "source_archive": "gui.npk",
+                    "source_entry": metadata_path.stem,
+                    "metadata_path": metadata_path.name,
+                    "texture_references": [texture_name] if texture_name else [],
+                    "frame_count": candidate_frames,
+                    "status": "exported" if is_exported else "unresolved",
+                    "notes": candidate_notes,
+                }
+            )
     return index
 
 
