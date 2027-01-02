@@ -1,0 +1,209 @@
+from collections.abc import Callable
+from dataclasses import dataclass
+import json
+import math
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+from PIL import Image
+
+from bwp_extractor.texture_packer import parse_texture_atlas, render_packed_frame
+
+
+CATEGORIES = (
+    "invocations",
+    "orb",
+    "assault_boosts",
+    "player_frames",
+    "turn_start",
+    "battle_themes",
+    "cardbacks",
+)
+
+
+@dataclass(frozen=True)
+class Sample:
+    category: str
+    name: str
+    metadata: str
+    texture: str
+    loop: bool
+
+
+def classify_resource(name: str) -> str | None:
+    normalized = name.lower().replace("\\", "/")
+    stem = Path(normalized).stem
+    if stem == "friends_battle_fire_partical_02":
+        return "orb"
+    if "combat/bg_lingzhou" in normalized:
+        return "invocations"
+    if "bg_cardbuff" in normalized:
+        return "assault_boosts"
+    if "touxiangkuang" in normalized or "frame_head" in normalized:
+        return "player_frames"
+    if "common_roundlight" in normalized:
+        return "turn_start"
+    if "cardback" in normalized or "card_back" in normalized:
+        return "cardbacks"
+    if normalized.startswith("battle/") or "/battle/" in normalized:
+        return "battle_themes"
+    return None
+
+
+def build_battle_index(gui_root: Path, exported: set[str]) -> dict:
+    index = {category: [] for category in CATEGORIES}
+    archive = gui_root / "raw/gui.npk"
+    for metadata_path in sorted(archive.glob("*.text")):
+        try:
+            atlas = parse_texture_atlas(metadata_path.read_bytes())
+        except (ET.ParseError, ValueError, KeyError):
+            continue
+        category = classify_resource(metadata_path.name)
+        if category is None:
+            continue
+        name = metadata_path.stem
+        is_exported = name in exported or metadata_path.name in exported
+        index[category].append(
+            {
+                "name": name,
+                "category": category,
+                "source_archive": "gui.npk",
+                "source_entry": metadata_path.name,
+                "metadata_path": metadata_path.name,
+                "texture_references": [atlas.texture_name],
+                "frame_count": len(atlas.frames),
+                "status": "exported" if is_exported else "unresolved",
+                "notes": [] if is_exported else ["texture_unconfirmed"],
+            }
+        )
+    return index
+
+
+def export_sample(
+    sample: Sample,
+    gui_root: Path,
+    output_root: Path,
+    run_ffmpeg: Callable[[list[str]], None],
+    fps: int = 24,
+) -> dict:
+    archive = gui_root / "raw/gui.npk"
+    atlas = parse_texture_atlas((archive / sample.metadata).read_bytes())
+    with Image.open(archive / sample.texture) as image:
+        texture = image.convert("RGBA")
+    rendered = [render_packed_frame(texture, frame) for frame in atlas.frames]
+
+    frame_width, frame_height = rendered[0].size
+    if any(frame.size != (frame_width, frame_height) for frame in rendered):
+        raise ValueError("All frames must have the same spriteSourceSize")
+
+    asset_dir = output_root / sample.category / sample.name
+    frames_dir = asset_dir / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    frame_count = len(rendered)
+    columns = math.ceil(math.sqrt(frame_count))
+    rows = math.ceil(frame_count / columns)
+    sheet = Image.new(
+        "RGBA", (frame_width * columns, frame_height * rows), (0, 0, 0, 0)
+    )
+
+    frame_entries = []
+    frame_paths = []
+    for index, (packed_frame, image) in enumerate(zip(atlas.frames, rendered)):
+        filename = f"{Path(packed_frame.name).stem}.png"
+        frame_path = frames_dir / filename
+        image.save(frame_path)
+        frame_paths.append(str(frame_path))
+        tile_x = (index % columns) * frame_width
+        tile_y = (index // columns) * frame_height
+        sheet.paste(image, (tile_x, tile_y))
+        frame_entries.append(
+            {
+                "file": f"frames/{filename}",
+                "duration_ms": round(1000 / fps),
+                "page": 0,
+                "rect": [tile_x, tile_y, frame_width, frame_height],
+            }
+        )
+    sheet.save(asset_dir / "sheet.png")
+
+    concat_path = asset_dir / "frames.txt"
+    concat_lines = ["ffconcat version 1.0"]
+    for entry in frame_entries:
+        concat_lines.extend(
+            [f"file '{entry['file']}'", f"duration {1 / fps}"]
+        )
+    concat_lines.append(f"file '{frame_entries[-1]['file']}'")
+    concat_path.write_text("\n".join(concat_lines) + "\n", encoding="utf-8")
+
+    preview_path = asset_dir / "preview.webm"
+    asset = {
+        "schema_version": 1,
+        "name": sample.name,
+        "category": sample.category,
+        "animated": True,
+        "fps": fps,
+        "loop": sample.loop,
+        "canvas_size": [frame_width * columns, frame_height * rows],
+        "frame_count": frame_count,
+        "image": "sheet.png",
+        "frame_width": frame_width,
+        "frame_height": frame_height,
+        "columns": columns,
+        "pages": [
+            {
+                "page": 0,
+                "file": "sheet.png",
+                "frames": list(range(frame_count)),
+            }
+        ],
+        "frames": frame_entries,
+        "preview": "preview.webm",
+        "source": {
+            "archive": "gui.npk",
+            "metadata": sample.metadata,
+            "texture": sample.texture,
+        },
+    }
+    asset_path = asset_dir / "asset.json"
+    asset_path.write_text(
+        json.dumps(asset, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    command = [
+        "ffmpeg",
+        "-y",
+        "-framerate",
+        str(fps),
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(concat_path),
+        "-c:v",
+        "libvpx-vp9",
+        "-pix_fmt",
+        "yuva420p",
+        "-crf",
+        "4",
+        "-b:v",
+        "0",
+        str(preview_path),
+    ]
+    try:
+        run_ffmpeg(command)
+    except Exception as exc:
+        asset_path.unlink(missing_ok=True)
+        preview_path.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"ffmpeg failed for {sample.category}/{sample.name}"
+        ) from exc
+
+    return {
+        "status": "exported",
+        "category": sample.category,
+        "name": sample.name,
+        "frame_count": frame_count,
+        "frame_paths": frame_paths,
+        "fps": fps,
+        "loop": sample.loop,
+    }
